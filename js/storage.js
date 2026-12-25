@@ -611,7 +611,8 @@
     const nameSafe = String(deck.name || '共有デッキ').replace(/\|/g, ' ').trim();
     const ch = String(deck.channelId || '').trim();
     const cols = (deck.colorIds || []).join(',');
-    const raw = `${nameSafe}|${ch}|${cardPart}|${cols}`;
+    const thumb = String(deck.thumbnailId || '').trim();
+    const raw = thumb ? `${nameSafe}|${ch}|${cardPart}|${cols}|${thumb}` : `${nameSafe}|${ch}|${cardPart}|${cols}`;
     return DECK_CODE_PREFIX + utf8ToBase64Url(raw);
   };
 
@@ -640,6 +641,7 @@
       const channelId = parts[1] || '';
       const cardPart = parts[2] || '';
       const colorPart = parts[3] || '';
+      const thumbnailId = parts[4] ? parts[4].trim() : '';
 
       const cards = [];
       if (cardPart) {
@@ -667,6 +669,7 @@
           id: `deck-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
           name,
           channelId,
+          thumbnailId,
           colorIds,
           cards
         }

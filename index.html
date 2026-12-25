@@ -174,70 +174,108 @@
       </div>
     </section>
 
-    <!-- ==================== デッキ構築タブ ==================== -->
+    <!-- ==================== デッキ構築タブ（シャドバ風 3画面切替） ==================== -->
     <section id="tab-deck" class="tab-panel">
-      <div class="deck-layout">
-        <!-- 左：現在のデッキ -->
-        <div class="panel deck-editor-pane">
-          <div class="pane-header">
-            <h2>🃏 デッキ編集</h2>
-            <div class="btn-row">
-              <button id="btn-deck-new" class="btn btn-xs btn-primary">＋ 新規</button>
-              <button id="btn-deck-export" class="btn btn-xs btn-ghost">⬇ JSON出力</button>
-              <label class="btn btn-xs btn-ghost file-btn">
+      <!-- ① デッキ一覧ビュー -->
+      <div id="deck-view-list" class="deck-subview">
+        <div class="panel">
+          <div class="pane-header wrap-header">
+            <div>
+              <h2>🃏 マイデッキ一覧</h2>
+              <p class="help-xs" style="margin:2px 0 0;">デッキを選択すると構成の確認や編集ができます。</p>
+            </div>
+            <div class="btn-row wrap">
+              <button id="btn-deck-new" class="btn btn-primary">＋ 新規デッキ作成</button>
+              <button id="btn-deck-open-code-import" class="btn btn-accent">📥 コード / URL読込</button>
+              <label class="btn btn-ghost file-btn">
                 ⬆ JSON読込
                 <input type="file" id="input-deck-import" accept=".json" hidden>
               </label>
             </div>
           </div>
 
-          <div class="deck-selector-row">
-            <select id="deck-select"></select>
-            <button id="btn-deck-delete" class="btn btn-xs btn-danger">削除</button>
-          </div>
-
-          <div class="deck-meta-form">
-            <div class="field-group">
-              <label for="deck-name-input">デッキ名</label>
-              <input type="text" id="deck-name-input" placeholder="デッキ名を入力">
-            </div>
-            <div class="field-group">
-              <label for="deck-channel-select">チャンネルカード（クラス基準）</label>
-              <select id="deck-channel-select"></select>
-            </div>
-          </div>
-
-          <!-- バリデーション＆統計 -->
-          <div id="deck-validation-box" class="validation-box"></div>
-          <div id="deck-stats-bar" class="deck-stats-bar"></div>
-
-          <!-- デッキ内カードリスト -->
-          <div id="deck-card-list" class="deck-card-list"></div>
-
-          <div class="deck-footer-actions">
-            <button id="btn-deck-save" class="btn btn-primary">💾 デッキを保存</button>
-            <button id="btn-deck-clear" class="btn btn-ghost">クリア</button>
-          </div>
-
-          <!-- デッキコード共有・読込 -->
-          <div class="import-box" style="margin-top:12px;margin-bottom:0;">
-            <h3>🔗 デッキコードで共有・読み込み</h3>
-            <p class="help-xs">カード番号と枚数だけのコードを発行し、PC・スマホ間や友達へ簡単にデッキを渡せます。</p>
-            <div class="btn-row wrap" style="margin-bottom:8px;">
-              <button id="btn-deck-code-copy" class="btn btn-xs btn-secondary">📋 デッキコード発行＆コピー</button>
-              <button id="btn-deck-url-copy" class="btn btn-xs btn-accent">🔗 共有URLをコピー</button>
-            </div>
+          <!-- コード読込バー（トグル表示） -->
+          <div id="deck-list-code-bar" class="import-box" style="display:none;margin-bottom:12px;">
             <div class="inline-form">
-              <input type="text" id="deck-code-input" placeholder="NJ7D1-... または共有URLを貼り付け">
-              <button id="btn-deck-code-import" class="btn btn-xs btn-primary">📥 読込</button>
+              <input type="text" id="deck-code-input" placeholder="デッキコード (NJ7D1-...) または共有URLを貼り付け">
+              <button id="btn-deck-code-import" class="btn btn-primary">📥 取り込む</button>
+              <button id="btn-deck-code-bar-close" class="btn btn-ghost">閉じる</button>
             </div>
           </div>
+
+          <!-- デッキカードグリッド -->
+          <div id="deck-gallery-grid" class="deck-gallery-grid"></div>
+        </div>
+      </div>
+
+      <!-- ② 個別デッキ詳細ビュー（閲覧モード） -->
+      <div id="deck-view-detail" class="deck-subview" style="display:none;">
+        <div class="panel">
+          <div class="deck-detail-topbar">
+            <button id="btn-deck-back-to-list" class="btn btn-ghost">← デッキ一覧へ</button>
+            <div class="btn-row wrap">
+              <button id="btn-deck-enter-edit" class="btn btn-primary">✏ 編集する</button>
+              <button id="btn-deck-code-copy" class="btn btn-secondary">📋 コードコピー</button>
+              <button id="btn-deck-url-copy" class="btn btn-accent">🔗 共有URL</button>
+              <button id="btn-deck-export" class="btn btn-ghost">⬇ JSON</button>
+              <button id="btn-deck-delete" class="btn btn-danger">🗑 削除</button>
+            </div>
+          </div>
+
+          <!-- デッキヘッダー（サムネイル・統計・コストカーブ） -->
+          <div id="deck-detail-hero" class="deck-detail-hero"></div>
+          <div id="deck-detail-validation" class="validation-box"></div>
+
+          <!-- 採用カード一覧（画像＋枚数バッジ） -->
+          <div class="deck-detail-section-title">採用カード一覧（クリックでカード詳細）</div>
+          <div id="deck-detail-cards-grid" class="deck-visual-grid"></div>
+        </div>
+      </div>
+
+      <!-- ③ デッキ編集ビュー（編集モード） -->
+      <div id="deck-view-edit" class="deck-subview" style="display:none;">
+        <div class="panel deck-edit-header-panel">
+          <div class="deck-edit-topbar">
+            <button id="btn-deck-edit-cancel" class="btn btn-ghost">← キャンセル</button>
+            <div class="deck-edit-inputs">
+              <div class="field-group">
+                <label for="deck-name-input">デッキ名</label>
+                <input type="text" id="deck-name-input" placeholder="デッキ名を入力">
+              </div>
+              <div class="field-group">
+                <label for="deck-channel-select">チャンネルカード</label>
+                <select id="deck-channel-select"></select>
+              </div>
+              <div class="field-group">
+                <label for="deck-thumb-select">サムネイルカード</label>
+                <select id="deck-thumb-select"></select>
+              </div>
+            </div>
+            <div class="btn-row wrap">
+              <button id="btn-deck-clear" class="btn btn-ghost">クリア</button>
+              <button id="btn-deck-save" class="btn btn-success">💾 保存して完了</button>
+            </div>
+          </div>
+
+          <!-- 編集中デッキの統計・バリデーション・現在の採用カード帯 -->
+          <div class="deck-edit-summary-row">
+            <div id="deck-stats-bar" class="deck-stats-bar"></div>
+            <div id="deck-edit-curve" class="mini-cost-curve"></div>
+          </div>
+          <div id="deck-validation-box" class="validation-box"></div>
+          <div id="deck-card-list" class="deck-edit-tray"></div>
         </div>
 
-        <!-- 右：カード検索＆カタログ -->
-        <div class="panel deck-catalog-pane">
-          <div class="pane-header">
-            <h2>🔍 カード検索（クリックで追加）</h2>
+        <!-- 下段：カード検索カタログ（クリックで追加） -->
+        <div class="panel" style="margin-top:12px;">
+          <div class="pane-header wrap-header">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <h2>🔍 カードを追加（カードクリックで＋1）</h2>
+              <label class="checkbox-label" style="font-size:0.8rem;display:inline-flex;align-items:center;gap:5px;background:#eef2ff;padding:3px 9px;border-radius:999px;color:#3730a3;font-weight:700;">
+                <input type="checkbox" id="deck-match-channel-class" checked>
+                チャンネルと同クラスのみ表示
+              </label>
+            </div>
             <span id="deck-catalog-count" class="count-badge">0件</span>
           </div>
           <div id="deck-search-controls" class="search-controls"></div>

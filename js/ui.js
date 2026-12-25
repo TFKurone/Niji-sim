@@ -7,7 +7,9 @@
     cardMap: new Map(),
     decks: [],
     currentDeckId: null,
-    editingDeck: null, // { id, name, channelId, colorIds, cards }
+    editingDeck: null, // { id, name, channelId, thumbnailId, colorIds, cards }
+    deckViewMode: 'list', // 'list' | 'detail' | 'edit'
+    deckMatchChannelClass: true,
     engine: new N.GameEngine(),
     online: new N.OnlineManager(),
     deviceSync: new N.DeviceSyncManager(),
@@ -52,8 +54,13 @@
     app.decks = N.Storage.getDecks();
     if (!app.currentDeckId || !app.decks.some((d) => d.id === app.currentDeckId)) {
       app.currentDeckId = app.decks[0] ? app.decks[0].id : null;
+      if (app.deckViewMode === 'detail' && !app.currentDeckId) {
+        app.deckViewMode = 'list';
+      }
     }
-    loadDeckIntoEditor(app.currentDeckId);
+    if (app.deckViewMode !== 'edit') {
+      loadDeckIntoEditor(app.currentDeckId);
+    }
     renderDeckSelectors();
     renderDeckBuilder();
     renderPoolGrid();
@@ -1278,7 +1285,31 @@
     document.getElementById('modal-manual').style.display = 'flex';
   }
 
-  // ===== デッキ構築タブ =====
+  // ===== デッキ構築タブ（シャドバ風 3画面切替：一覧 → 詳細 → 編集） =====
+  function getDeckThumbnailCard(deck) {
+    if (!deck) return null;
+    if (deck.thumbnailId && app.cardMap.has(deck.thumbnailId)) {
+      return app.cardMap.get(deck.thumbnailId);
+    }
+    if (deck.channelId && app.cardMap.has(deck.channelId)) {
+      return app.cardMap.get(deck.channelId);
+    }
+    const firstId = (deck.cards || [])[0];
+    return firstId && app.cardMap.has(firstId) ? app.cardMap.get(firstId) : null;
+  }
+
+  function setDeckViewMode(mode, deckId) {
+    app.deckViewMode = mode;
+    if (deckId !== undefined) {
+      app.currentDeckId = deckId;
+    }
+    if (mode === 'detail' || mode === 'edit') {
+      if (deckId !== null) loadDeckIntoEditor(app.currentDeckId);
+    }
+    renderDeckBuilder();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
   function loadDeckIntoEditor(deckId) {
     const found = app.decks.find((d) => d.id === deckId);
     if (found) {
@@ -1289,21 +1320,224 @@
         id: `deck-${Date.now()}`,
         name: '新しいデッキ',
         channelId: defaultCh ? defaultCh.id : '',
-        colorIds: N.COLOR_ORDER.map((col) => `COL-${col}`),
+        thumbnailId: defaultCh ? defaultCh.id : '',
+        colorIds: N.COLOR_ORDER.map((col) => {
+          const fromPool = app.cards.find((c) => c.type === 'COLOR' && c.colors.includes(col));
+          return fromPool ? fromPool.id : `COL-${col}`;
+        }),
         cards: []
       };
     }
   }
 
+  function buildCostCurveData(cardIds) {
+    const bins = { '0': 0, '1': 0, '2': 0, '3': 0, '4': 0, '5+': 0 };
+    (cardIds || []).forEach((cid) => {
+      const c = app.cardMap.get(cid);
+      if (!c) return;
+      const key = c.lv >= 5 ? '5+' : String(c.lv);
+      bins[key]++;
+    });
+    return bins;
+  }
+
   function renderDeckBuilder() {
-    const deckSel = document.getElementById('deck-select');
-    deckSel.innerHTML =
-      app.decks.length === 0
-        ? '<option value="">（保存済みデッキなし — 下で作成して保存）</option>'
-        : app.decks.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');
-    if (app.editingDeck && app.decks.some((d) => d.id === app.editingDeck.id)) {
-      deckSel.value = app.editingDeck.id;
+    document.getElementById('deck-view-list').style.display = app.deckViewMode === 'list' ? 'block' : 'none';
+    document.getElementById('deck-view-detail').style.display = app.deckViewMode === 'detail' ? 'block' : 'none';
+    document.getElementById('deck-view-edit').style.display = app.deckViewMode === 'edit' ? 'block' : 'none';
+
+    if (app.deckViewMode === 'list') {
+      renderDeckListView();
+    } else if (app.deckViewMode === 'detail') {
+      renderDeckDetailView();
+    } else {
+      renderDeckEditView();
     }
+  }
+
+  // ① デッキ一覧ギャラリー描画
+  function renderDeckListView() {
+    const grid = document.getElementById('deck-gallery-grid');
+    if (app.decks.length === 0) {
+      grid.innerHTML = `
+        <div class="empty-state" style="grid-column:1/-1;padding:28px;">
+          <h3>デッキがまだありません</h3>
+          <p class="help-text">「＋ 新規デッキ作成」または「📥 コード / URL読込」からデッキを作成してください。</p>
+        </div>
+      `;
+      return;
+    }
+
+    grid.innerHTML = app.decks
+      .map((d) => {
+        const ch = app.cardMap.get(d.channelId);
+        const cls = ch && ch.cardClass ? N.CLASSES[ch.cardClass] : null;
+        const thumbCard = getDeckThumbnailCard(d);
+        const imgUrl = thumbCard ? N.resolveImageUrl(thumbCard) : '';
+        const val = N.validateDeck(d, app.cardMap);
+        const total = (d.cards || []).length;
+
+        return `
+          <div class="deck-box-card" data-open-deck="${esc(d.id)}">
+            <div class="deck-box-cover">
+              ${imgUrl ? `<img src="${esc(imgUrl)}" alt="${esc(d.name)}" onerror="this.style.display='none'">` : `<div class="deck-box-cover-fallback">${cls ? cls.symbol : '🃏'}</div>`}
+              ${cls ? `<span class="deck-box-class-pill" style="background:${cls.color}">${cls.symbol} ${cls.name}</span>` : ''}
+              <span class="deck-box-count-pill ${val.valid ? 'valid' : ''}">${total}/50 ${val.valid ? '✓' : '⚠'}</span>
+            </div>
+            <div class="deck-box-body">
+              <div class="deck-box-title">${esc(d.name)}</div>
+              <div class="deck-box-sub">
+                <span>CH: ${esc(ch ? ch.name : '未設定')}</span>
+                <span>開く ▶</span>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    grid.querySelectorAll('[data-open-deck]').forEach((el) => {
+      el.addEventListener('click', () => {
+        setDeckViewMode('detail', el.dataset.openDeck);
+      });
+    });
+  }
+
+  // ② 個別デッキ詳細ビュー描画（カード一覧＋枚数＋コストカーブ）
+  function renderDeckDetailView() {
+    const deck = app.decks.find((d) => d.id === app.currentDeckId);
+    if (!deck) {
+      setDeckViewMode('list');
+      return;
+    }
+
+    const ch = app.cardMap.get(deck.channelId);
+    const cls = ch && ch.cardClass ? N.CLASSES[ch.cardClass] : null;
+    const thumbCard = getDeckThumbnailCard(deck);
+    const thumbUrl = thumbCard ? N.resolveImageUrl(thumbCard) : '';
+    const val = N.validateDeck(deck, app.cardMap);
+
+    // 種類別＆コストカーブ集計
+    const typeCounts = { LIVER: 0, EVENT: 0, STAGE: 0 };
+    (deck.cards || []).forEach((cid) => {
+      const c = app.cardMap.get(cid);
+      if (c && typeCounts[c.type] !== undefined) typeCounts[c.type]++;
+    });
+    const bins = buildCostCurveData(deck.cards);
+    const maxBin = Math.max(1, ...Object.values(bins));
+    const curveHtml = Object.entries(bins)
+      .map(([lv, cnt]) => {
+        const pct = Math.round((cnt / maxBin) * 100);
+        return `
+          <div class="curve-col">
+            <span class="curve-num">${cnt}</span>
+            <div class="curve-bar" style="height:${Math.max(4, pct)}%"></div>
+            <span class="curve-lv">Lv${lv}</span>
+          </div>
+        `;
+      })
+      .join('');
+
+    document.getElementById('deck-detail-hero').innerHTML = `
+      <div class="deck-detail-thumb">
+        ${thumbUrl ? `<img src="${esc(thumbUrl)}" alt="${esc(deck.name)}" onerror="this.style.display='none'">` : `<div class="deck-box-cover-fallback">${cls ? cls.symbol : '🃏'}</div>`}
+      </div>
+      <div class="deck-detail-meta">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          ${cls ? `<span class="tag-pill" style="background:${cls.color};color:#fff;">${cls.symbol} ${cls.name}</span>` : ''}
+          <span class="stat-chip">チャンネル: <strong>${esc(ch ? ch.name : '未設定')}</strong></span>
+        </div>
+        <h2>${esc(deck.name)}</h2>
+        <div class="deck-stats-bar">
+          <span class="stat-chip">メイン合計: <strong>${(deck.cards || []).length}/50枚</strong></span>
+          <span class="stat-chip">ライバー: <strong>${typeCounts.LIVER}</strong></span>
+          <span class="stat-chip">イベント: <strong>${typeCounts.EVENT}</strong></span>
+          <span class="stat-chip">ステージ: <strong>${typeCounts.STAGE}</strong></span>
+        </div>
+      </div>
+      <div class="cost-curve-box">
+        <div class="cost-curve-title">Lv 分布（コストカーブ）</div>
+        <div class="cost-curve-bars">${curveHtml}</div>
+      </div>
+    `;
+
+    const valBox = document.getElementById('deck-detail-validation');
+    valBox.className = `validation-box ${val.valid ? 'valid' : 'invalid'}`;
+    valBox.innerHTML = val.valid
+      ? '✅ 公式ルール適合（メイン50枚 / 同番号4枚以内 / クラス・限定・IRIS ONE 適合）'
+      : `<strong>⚠ ルール未達成:</strong><br>${val.errors.map((e) => `・${esc(e)}`).join('<br>')}`;
+
+    // 採用カードを枚数集計してビジュアルタイル表示
+    const counts = new Map();
+    (deck.cards || []).forEach((cid) => counts.set(cid, (counts.get(cid) || 0) + 1));
+    const sorted = Array.from(counts.entries()).sort((a, b) => {
+      const ca = app.cardMap.get(a[0]);
+      const cb = app.cardMap.get(b[0]);
+      const typeOrder = { LIVER: 0, EVENT: 1, STAGE: 2 };
+      const ta = ca ? typeOrder[ca.type] ?? 3 : 9;
+      const tb = cb ? typeOrder[cb.type] ?? 3 : 9;
+      return ta - tb || (ca?.lv || 0) - (cb?.lv || 0) || a[0].localeCompare(b[0]);
+    });
+
+    const cardsHtml = [];
+    if (ch) {
+      const chImg = N.resolveImageUrl(ch);
+      cardsHtml.push(`
+        <div class="deck-visual-card channel-card" data-detail-card="${esc(ch.id)}">
+          <div class="deck-visual-art">
+            ${chImg ? `<img src="${esc(chImg)}" alt="${esc(ch.name)}" onerror="this.style.display='none'">` : `<span>${cls ? cls.symbol : 'CH'}</span>`}
+            <span class="deck-visual-lv">CH</span>
+            <span class="deck-visual-qty ch-badge">チャンネル</span>
+          </div>
+          <div class="deck-visual-info">
+            <div class="deck-visual-name">${esc(ch.name)}</div>
+            <div class="deck-visual-sub"><span>${esc(ch.id)}</span><span>×1</span></div>
+          </div>
+        </div>
+      `);
+    }
+
+    sorted.forEach(([cid, cnt]) => {
+      const c = app.cardMap.get(cid);
+      if (!c) {
+        cardsHtml.push(`
+          <div class="deck-visual-card">
+            <div class="deck-visual-art"><span style="font-size:0.75rem;color:#ef4444;">未登録<br>${esc(cid)}</span><span class="deck-visual-qty">×${cnt}</span></div>
+            <div class="deck-visual-info"><div class="deck-visual-name">${esc(cid)}</div></div>
+          </div>
+        `);
+        return;
+      }
+      const imgUrl = N.resolveImageUrl(c);
+      cardsHtml.push(`
+        <div class="deck-visual-card" data-detail-card="${esc(c.id)}">
+          <div class="deck-visual-art">
+            ${imgUrl ? `<img src="${esc(imgUrl)}" alt="${esc(c.name)}" onerror="this.style.display='none'">` : `<span>${esc(N.CARD_TYPES[c.type] || c.type)}</span>`}
+            <span class="deck-visual-lv">Lv${c.lv}</span>
+            <span class="deck-visual-qty">×${cnt}</span>
+          </div>
+          <div class="deck-visual-info">
+            <div class="deck-visual-name">${esc(c.name)}</div>
+            <div class="deck-visual-sub"><span>${esc(N.CARD_TYPES[c.type] || c.type)}</span><span>${c.type === 'LIVER' ? 'P' + c.power : esc(c.id)}</span></div>
+          </div>
+        </div>
+      `);
+    });
+
+    const grid = document.getElementById('deck-detail-cards-grid');
+    grid.innerHTML = cardsHtml.length > 0 ? cardsHtml.join('') : '<div class="help-text">カードが入っていません。「✏ 編集する」から追加してください。</div>';
+    grid.querySelectorAll('[data-detail-card]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const c = app.cardMap.get(el.dataset.detailCard);
+        if (c) showCardDetail(c);
+      });
+    });
+  }
+
+  // ③ デッキ編集モード描画
+  function renderDeckEditView() {
+    if (!app.editingDeck) loadDeckIntoEditor(app.currentDeckId);
+    const deck = app.editingDeck;
 
     const chSel = document.getElementById('deck-channel-select');
     const channels = app.cards.filter((c) => c.type === 'CHANNEL');
@@ -1314,78 +1548,104 @@
       })
       .join('');
 
-    if (!app.editingDeck) return;
-    document.getElementById('deck-name-input').value = app.editingDeck.name;
-    if (app.editingDeck.channelId) chSel.value = app.editingDeck.channelId;
-
-    // バリデーション結果表示
-    const val = N.validateDeck(app.editingDeck, app.cardMap);
-    const valBox = document.getElementById('deck-validation-box');
-    valBox.className = `validation-box ${val.valid ? 'valid' : 'invalid'}`;
-    if (val.valid) {
-      valBox.innerHTML = `✅ 公式ルール適合（メイン50枚 / 同番号4枚以内 / クラス・限定一致）`;
-    } else {
-      valBox.innerHTML = `<strong>⚠ ルール未達成:</strong><br>${val.errors.map((e) => `・${esc(e)}`).join('<br>')}`;
+    document.getElementById('deck-name-input').value = deck.name;
+    if (deck.channelId && channels.some((c) => c.id === deck.channelId)) {
+      chSel.value = deck.channelId;
+    } else if (channels[0]) {
+      deck.channelId = channels[0].id;
+      chSel.value = deck.channelId;
     }
 
-    // 統計バー（種類・Lv・色分布）
-    const typeCounts = { LIVER: 0, EVENT: 0, STAGE: 0 };
-    const lvCounts = {};
-    (app.editingDeck.cards || []).forEach((cid) => {
-      const c = app.cardMap.get(cid);
-      if (!c) return;
-      if (typeCounts[c.type] !== undefined) typeCounts[c.type]++;
-      lvCounts[c.lv] = (lvCounts[c.lv] || 0) + 1;
-    });
-    const lvStr = Object.keys(lvCounts)
-      .sort((a, b) => Number(a) - Number(b))
-      .map((k) => `Lv${k}:${lvCounts[k]}`)
-      .join(' / ');
+    // サムネイル候補（チャンネル＋デッキ内カード）
+    const uniqueDeckIds = Array.from(new Set([deck.channelId, ...(deck.cards || [])].filter(Boolean)));
+    const thumbSel = document.getElementById('deck-thumb-select');
+    thumbSel.innerHTML =
+      `<option value="">自動（チャンネルカード）</option>` +
+      uniqueDeckIds
+        .map((cid) => {
+          const c = app.cardMap.get(cid);
+          return c ? `<option value="${esc(c.id)}">${esc(c.name)} (${esc(c.id)})</option>` : '';
+        })
+        .join('');
+    thumbSel.value = deck.thumbnailId && uniqueDeckIds.includes(deck.thumbnailId) ? deck.thumbnailId : '';
 
+    // バリデーション表示
+    const val = N.validateDeck(deck, app.cardMap);
+    const valBox = document.getElementById('deck-validation-box');
+    valBox.className = `validation-box ${val.valid ? 'valid' : 'invalid'}`;
+    valBox.innerHTML = val.valid
+      ? '✅ 公式ルール適合（メイン50枚 / 同番号4枚以内 / クラス・限定・IRIS ONE 適合）'
+      : `<strong>⚠ ルール未達成:</strong> ${val.errors.map((e) => esc(e)).join(' / ')}`;
+
+    // 統計＆ミニコストカーブ
+    const typeCounts = { LIVER: 0, EVENT: 0, STAGE: 0 };
+    (deck.cards || []).forEach((cid) => {
+      const c = app.cardMap.get(cid);
+      if (c && typeCounts[c.type] !== undefined) typeCounts[c.type]++;
+    });
     document.getElementById('deck-stats-bar').innerHTML = `
-      <span class="stat-chip">合計: <strong>${(app.editingDeck.cards || []).length}/50</strong></span>
+      <span class="stat-chip">合計: <strong>${(deck.cards || []).length}/50</strong></span>
       <span class="stat-chip">ライバー: ${typeCounts.LIVER}</span>
       <span class="stat-chip">イベント: ${typeCounts.EVENT}</span>
       <span class="stat-chip">ステージ: ${typeCounts.STAGE}</span>
-      ${lvStr ? `<span class="stat-chip">${lvStr}</span>` : ''}
     `;
 
-    // デッキ内カード集計表示
+    const bins = buildCostCurveData(deck.cards);
+    const maxBin = Math.max(1, ...Object.values(bins));
+    document.getElementById('deck-edit-curve').innerHTML = Object.entries(bins)
+      .map(([lv, cnt]) => {
+        const h = Math.round((cnt / maxBin) * 22);
+        return `<div class="mini-curve-col" title="Lv${lv}: ${cnt}枚"><div class="mini-curve-bar" style="height:${Math.max(2, h)}px"></div><span class="mini-curve-lv">${lv}</span></div>`;
+      })
+      .join('');
+
+    // 上段デッキトレイ描画
     const counts = new Map();
-    (app.editingDeck.cards || []).forEach((cid) => counts.set(cid, (counts.get(cid) || 0) + 1));
-    const listEl = document.getElementById('deck-card-list');
-    const sortedEntries = Array.from(counts.entries()).sort((a, b) => {
+    (deck.cards || []).forEach((cid) => counts.set(cid, (counts.get(cid) || 0) + 1));
+    const sorted = Array.from(counts.entries()).sort((a, b) => {
       const ca = app.cardMap.get(a[0]);
       const cb = app.cardMap.get(b[0]);
       return (ca?.lv || 0) - (cb?.lv || 0) || a[0].localeCompare(b[0]);
     });
 
-    if (sortedEntries.length === 0) {
-      listEl.innerHTML = '<div class="help-text" style="padding:12px;">右のカード一覧からカードを追加してください。</div>';
+    const tray = document.getElementById('deck-card-list');
+    if (sorted.length === 0) {
+      tray.innerHTML = '<div class="field-empty-hint">下のカード一覧をクリックするとここにカードが追加されます（★ボタンでデッキのサムネイルに設定可能）</div>';
     } else {
-      listEl.innerHTML = sortedEntries
+      tray.innerHTML = sorted
         .map(([cid, cnt]) => {
           const c = app.cardMap.get(cid);
           if (!c) return '';
+          const imgUrl = N.resolveImageUrl(c);
+          const isThumb = deck.thumbnailId === cid;
           return `
-            <div class="deck-row-item">
-              <div class="deck-row-left" data-deck-detail="${esc(cid)}">
-                <span class="lv-badge">Lv${c.lv}</span>
-                <span class="deck-row-name">${esc(c.name)}</span>
+            <div class="tray-card ${isThumb ? 'is-thumb' : ''}">
+              <div class="tray-card-art" data-deck-detail="${esc(cid)}">
+                ${imgUrl ? `<img src="${esc(imgUrl)}" alt="" onerror="this.style.display='none'">` : `<span>Lv${c.lv}</span>`}
+                <span class="tray-qty-badge">×${cnt}</span>
+                <button type="button" class="tray-thumb-btn ${isThumb ? 'active' : ''}" data-set-thumb="${esc(cid)}" title="このカードをデッキサムネイルにする">★</button>
               </div>
-              <div class="deck-row-controls">
-                <button class="btn btn-xs btn-ghost" data-deck-dec="${esc(cid)}">－</button>
-                <strong>${cnt}</strong>
-                <button class="btn btn-xs btn-primary" data-deck-inc="${esc(cid)}">＋</button>
+              <div class="tray-card-name" title="${esc(c.name)}">Lv${c.lv} ${esc(c.name)}</div>
+              <div class="tray-card-btns">
+                <button type="button" class="btn btn-xs btn-ghost" data-deck-dec="${esc(cid)}">－</button>
+                <button type="button" class="btn btn-xs btn-primary" data-deck-inc="${esc(cid)}">＋</button>
               </div>
             </div>
           `;
         })
         .join('');
 
-      listEl.querySelectorAll('[data-deck-inc]').forEach((b) => b.addEventListener('click', () => changeDeckCardCount(b.dataset.deckInc, 1)));
-      listEl.querySelectorAll('[data-deck-dec]').forEach((b) => b.addEventListener('click', () => changeDeckCardCount(b.dataset.deckDec, -1)));
-      listEl.querySelectorAll('[data-deck-detail]').forEach((el) =>
+      tray.querySelectorAll('[data-deck-inc]').forEach((b) => b.addEventListener('click', () => changeDeckCardCount(b.dataset.deckInc, 1)));
+      tray.querySelectorAll('[data-deck-dec]').forEach((b) => b.addEventListener('click', () => changeDeckCardCount(b.dataset.deckDec, -1)));
+      tray.querySelectorAll('[data-set-thumb]').forEach((b) =>
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          deck.thumbnailId = deck.thumbnailId === b.dataset.setThumb ? '' : b.dataset.setThumb;
+          toast(deck.thumbnailId ? 'デッキのサムネイルカードに設定しました！' : 'サムネイルを自動（チャンネル）に戻しました。', 'success');
+          renderDeckEditView();
+        })
+      );
+      tray.querySelectorAll('[data-deck-detail]').forEach((el) =>
         el.addEventListener('click', () => {
           const c = app.cardMap.get(el.dataset.deckDetail);
           if (c) showCardDetail(c);
@@ -1415,11 +1675,25 @@
       if (idx >= 0) cards.splice(idx, 1);
     }
     app.editingDeck.cards = cards;
-    renderDeckBuilder();
+    renderDeckEditView();
   }
 
   function renderDeckCatalog() {
-    const selectable = app.cards.filter((c) => c.type !== 'COLOR' && c.type !== 'CHANNEL');
+    if (app.deckViewMode !== 'edit') return;
+    let selectable = app.cards.filter((c) => c.type !== 'COLOR' && c.type !== 'CHANNEL');
+
+    // チャンネルと同クラスのみ表示トグルがONなら自動絞り込み
+    if (app.deckMatchChannelClass && app.editingDeck && app.editingDeck.channelId) {
+      const ch = app.cardMap.get(app.editingDeck.channelId);
+      const chClasses = ch ? (ch.cardClasses && ch.cardClasses.length > 0 ? ch.cardClasses : ch.cardClass ? [ch.cardClass] : []) : [];
+      if (chClasses.length > 0) {
+        selectable = selectable.filter((c) => {
+          const cCls = c.cardClasses && c.cardClasses.length > 0 ? c.cardClasses : c.cardClass ? [c.cardClass] : [];
+          return cCls.length === 0 || cCls.some((x) => chClasses.includes(x));
+        });
+      }
+    }
+
     const filtered = filterCards(selectable, app.deckSearch);
     document.getElementById('deck-catalog-count').textContent = `${filtered.length}件`;
 
@@ -1430,16 +1704,26 @@
     grid.innerHTML = filtered
       .map((c) => {
         const cnt = counts.get(c.id) || 0;
-        return buildCatalogCardHtml(c, `
+        return buildCatalogCardHtml(
+          c,
+          `
           <button type="button" class="btn btn-xs btn-ghost" data-cat-info="${esc(c.id)}">詳細</button>
           <div class="btn-row">
             ${cnt > 0 ? `<button type="button" class="btn btn-xs btn-ghost" data-cat-dec="${esc(c.id)}">－</button><strong>${cnt}</strong>` : ''}
             <button type="button" class="btn btn-xs btn-primary" data-cat-add="${esc(c.id)}">＋追加</button>
           </div>
-        `);
+        `,
+          { clickableAddId: c.id, inDeckCount: cnt }
+        );
       })
       .join('');
 
+    grid.querySelectorAll('.catalog-card-item[data-click-add]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        changeDeckCardCount(el.dataset.clickAdd, 1);
+      });
+    });
     grid.querySelectorAll('[data-cat-add]').forEach((b) => b.addEventListener('click', () => changeDeckCardCount(b.dataset.catAdd, 1)));
     grid.querySelectorAll('[data-cat-dec]').forEach((b) => b.addEventListener('click', () => changeDeckCardCount(b.dataset.catDec, -1)));
     grid.querySelectorAll('[data-cat-info]').forEach((b) =>
@@ -1450,7 +1734,7 @@
     );
   }
 
-  function buildCatalogCardHtml(c, footerButtonsHtml) {
+  function buildCatalogCardHtml(c, footerButtonsHtml, opts = {}) {
     const imgUrl = N.resolveImageUrl(c);
     const cls = N.CLASSES[c.cardClass];
     const colDots = (c.colors || [])
@@ -1458,7 +1742,8 @@
       .join('');
 
     return `
-      <div class="catalog-card-item">
+      <div class="catalog-card-item ${opts.clickableAddId ? 'clickable-add' : ''}" ${opts.clickableAddId ? `data-click-add="${esc(opts.clickableAddId)}"` : ''}>
+        ${opts.inDeckCount > 0 ? `<span class="catalog-in-deck-badge">${opts.inDeckCount}/4</span>` : ''}
         <div class="catalog-card-head">
           ${imgUrl ? `<img class="catalog-thumb" src="${esc(imgUrl)}" alt="" onerror="this.style.display='none'">` : `<div class="catalog-thumb">${cls ? cls.symbol : '🃏'}<br>Lv${c.lv}</div>`}
           <div class="catalog-meta">
@@ -1766,12 +2051,50 @@
     });
   }
 
-  // ===== デッキ操作イベント =====
+  // ===== デッキ操作イベント（3画面切替対応） =====
   function initDeckButtons() {
-    document.getElementById('deck-select').addEventListener('change', (e) => {
-      app.currentDeckId = e.target.value;
-      loadDeckIntoEditor(app.currentDeckId);
-      renderDeckBuilder();
+    // ① デッキ一覧のボタン
+    document.getElementById('btn-deck-new').addEventListener('click', () => {
+      const defaultCh = app.cards.find((c) => c.type === 'CHANNEL');
+      app.editingDeck = {
+        id: `deck-${Date.now()}`,
+        name: `新規デッキ ${app.decks.length + 1}`,
+        channelId: defaultCh ? defaultCh.id : '',
+        thumbnailId: defaultCh ? defaultCh.id : '',
+        colorIds: N.COLOR_ORDER.map((col) => {
+          const fromPool = app.cards.find((c) => c.type === 'COLOR' && c.colors.includes(col));
+          return fromPool ? fromPool.id : `COL-${col}`;
+        }),
+        cards: []
+      };
+      setDeckViewMode('edit', null);
+    });
+
+    const codeBar = document.getElementById('deck-list-code-bar');
+    document.getElementById('btn-deck-open-code-import').addEventListener('click', () => {
+      codeBar.style.display = codeBar.style.display === 'none' ? 'block' : 'none';
+      if (codeBar.style.display === 'block') document.getElementById('deck-code-input').focus();
+    });
+    document.getElementById('btn-deck-code-bar-close').addEventListener('click', () => {
+      codeBar.style.display = 'none';
+    });
+
+    // ② 個別デッキ詳細のボタン
+    document.getElementById('btn-deck-back-to-list').addEventListener('click', () => {
+      setDeckViewMode('list');
+    });
+
+    document.getElementById('btn-deck-enter-edit').addEventListener('click', () => {
+      setDeckViewMode('edit', app.currentDeckId);
+    });
+
+    // ③ 編集モードのボタン＆入力
+    document.getElementById('btn-deck-edit-cancel').addEventListener('click', () => {
+      if (app.currentDeckId && app.decks.some((d) => d.id === app.currentDeckId)) {
+        setDeckViewMode('detail', app.currentDeckId);
+      } else {
+        setDeckViewMode('list');
+      }
     });
 
     document.getElementById('deck-name-input').addEventListener('input', (e) => {
@@ -1781,54 +2104,59 @@
     document.getElementById('deck-channel-select').addEventListener('change', (e) => {
       if (app.editingDeck) {
         app.editingDeck.channelId = e.target.value;
-        renderDeckBuilder();
+        renderDeckEditView();
       }
     });
 
-    document.getElementById('btn-deck-new').addEventListener('click', () => {
-      const defaultCh = app.cards.find((c) => c.type === 'CHANNEL');
-      app.editingDeck = {
-        id: `deck-${Date.now()}`,
-        name: `新規デッキ ${app.decks.length + 1}`,
-        channelId: defaultCh ? defaultCh.id : '',
-        colorIds: N.COLOR_ORDER.map((col) => `COL-${col}`),
-        cards: []
-      };
-      renderDeckBuilder();
-      toast('新規デッキを作成しました。カードを追加して保存してください。');
+    document.getElementById('deck-thumb-select').addEventListener('change', (e) => {
+      if (app.editingDeck) {
+        app.editingDeck.thumbnailId = e.target.value;
+        renderDeckEditView();
+      }
+    });
+
+    document.getElementById('deck-match-channel-class').addEventListener('change', (e) => {
+      app.deckMatchChannelClass = e.target.checked;
+      renderDeckCatalog();
     });
 
     document.getElementById('btn-deck-save').addEventListener('click', () => {
       if (!app.editingDeck) return;
       app.editingDeck.name = document.getElementById('deck-name-input').value.trim() || '無名デッキ';
       app.editingDeck.channelId = document.getElementById('deck-channel-select').value;
+      app.editingDeck.thumbnailId = document.getElementById('deck-thumb-select').value;
       N.Storage.upsertDeck(app.editingDeck);
       app.currentDeckId = app.editingDeck.id;
+      app.deckViewMode = 'detail';
       reloadData();
       toast(`デッキ「${app.editingDeck.name}」を保存しました！`, 'success');
     });
 
     document.getElementById('btn-deck-clear').addEventListener('click', () => {
       if (!app.editingDeck) return;
+      if (!confirm('デッキ内のカードをすべてクリアしますか？')) return;
       app.editingDeck.cards = [];
-      renderDeckBuilder();
+      renderDeckEditView();
     });
 
     document.getElementById('btn-deck-delete').addEventListener('click', () => {
-      if (app.decks.length === 0 || !app.editingDeck) {
+      const target = app.decks.find((d) => d.id === app.currentDeckId);
+      if (!target) {
         toast('削除できるデッキがありません。', 'error');
         return;
       }
-      if (!confirm(`デッキ「${app.editingDeck?.name}」を削除しますか？`)) return;
-      N.Storage.deleteDeck(app.editingDeck.id);
+      if (!confirm(`デッキ「${target.name}」を削除しますか？`)) return;
+      N.Storage.deleteDeck(target.id);
       app.currentDeckId = null;
+      app.deckViewMode = 'list';
       reloadData();
       toast('デッキを削除しました。');
     });
 
     document.getElementById('btn-deck-export').addEventListener('click', () => {
-      if (!app.editingDeck) return;
-      downloadFile(`${app.editingDeck.name}.json`, JSON.stringify(app.editingDeck, null, 2), 'application/json');
+      const target = app.decks.find((d) => d.id === app.currentDeckId) || app.editingDeck;
+      if (!target) return;
+      downloadFile(`${target.name}.json`, JSON.stringify(target, null, 2), 'application/json');
     });
 
     document.getElementById('input-deck-import').addEventListener('change', async (e) => {
@@ -1840,6 +2168,7 @@
         deck.id = deck.id || `deck-${Date.now()}`;
         N.Storage.upsertDeck(deck);
         app.currentDeckId = deck.id;
+        app.deckViewMode = 'detail';
         reloadData();
         toast(`デッキ「${deck.name}」を読み込みました！`, 'success');
       } catch (err) {
@@ -1856,42 +2185,42 @@
           return true;
         } catch (e) {}
       }
-      const input = document.getElementById('deck-code-input');
-      input.value = text;
-      input.select();
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
       try {
-        document.execCommand('copy');
-        return true;
-      } catch (e) {
-        return false;
-      }
+        ok = document.execCommand('copy');
+      } catch (e) {}
+      ta.remove();
+      return ok;
     };
 
     document.getElementById('btn-deck-code-copy').addEventListener('click', async () => {
-      if (!app.editingDeck) return;
-      app.editingDeck.name = document.getElementById('deck-name-input').value.trim() || app.editingDeck.name || '共有デッキ';
-      app.editingDeck.channelId = document.getElementById('deck-channel-select').value || app.editingDeck.channelId;
-      const code = N.encodeDeckCode(app.editingDeck);
-      document.getElementById('deck-code-input').value = code;
+      const target = app.decks.find((d) => d.id === app.currentDeckId) || app.editingDeck;
+      if (!target) return;
+      const code = N.encodeDeckCode(target);
       const copied = await copyTextSafe(code);
-      toast(copied ? 'デッキコードをコピーしました！LINEやメモに貼って共有できます。' : 'デッキコードを表示しました。欄からコピーしてください。', 'success');
+      toast(copied ? 'デッキコードをコピーしました！' : `コード: ${code}`, 'success');
     });
 
     document.getElementById('btn-deck-url-copy').addEventListener('click', async () => {
-      if (!app.editingDeck) return;
-      app.editingDeck.name = document.getElementById('deck-name-input').value.trim() || app.editingDeck.name || '共有デッキ';
-      app.editingDeck.channelId = document.getElementById('deck-channel-select').value || app.editingDeck.channelId;
-      const code = N.encodeDeckCode(app.editingDeck);
+      const target = app.decks.find((d) => d.id === app.currentDeckId) || app.editingDeck;
+      if (!target) return;
+      const code = N.encodeDeckCode(target);
       const baseUrl = window.location.href.split('#')[0];
       const shareUrl = `${baseUrl}#deck=${encodeURIComponent(code)}`;
-      document.getElementById('deck-code-input').value = shareUrl;
       const copied = await copyTextSafe(shareUrl);
-      toast(copied ? '共有URLをコピーしました！相手が開くだけでデッキを読み込めます。' : '共有URLを表示しました。欄からコピーしてください。', 'success');
+      toast(copied ? '共有URLをコピーしました！開くだけでデッキを取り込めます。' : '共有URLをコピーできませんでした。', 'success');
     });
 
     document.getElementById('btn-deck-code-import').addEventListener('click', () => {
       const raw = document.getElementById('deck-code-input').value;
-      importDeckFromCodeString(raw);
+      if (importDeckFromCodeString(raw)) {
+        document.getElementById('deck-code-input').value = '';
+        codeBar.style.display = 'none';
+      }
     });
   }
 
@@ -1902,7 +2231,6 @@
       return false;
     }
     const deck = res.deck;
-    // カラーカードが自分のカードプールにある7色と一致するよう自動補完（標準COL-R等しかない場合も安全）
     const poolColors = N.COLOR_ORDER.map((col) => {
       const existing = (deck.colorIds || []).find((cid) => app.cardMap.has(cid) && app.cardMap.get(cid).colors.includes(col));
       if (existing) return existing;
@@ -1913,6 +2241,7 @@
 
     N.Storage.upsertDeck(deck);
     app.currentDeckId = deck.id;
+    app.deckViewMode = 'detail';
     reloadData();
 
     const missing = deck.cards.filter((cid) => !app.cardMap.has(cid)).length;
