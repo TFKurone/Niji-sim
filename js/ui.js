@@ -912,7 +912,7 @@
         </div>
         <div class="tcg-card-mid">
           <div class="tcg-card-name">${esc(card.name)}</div>
-          ${!opts.compact ? `<div class="tcg-card-type-line">${esc(N.CARD_TYPES[card.type] || card.type)}${inst.frozen ? ' ❄' : ''}${app.engine.hasBlocker && app.engine.hasBlocker(inst) ? ' 🛡' : ''}${card.effectCode ? ' ⚡' : ''}</div>` : ''}
+          ${!opts.compact ? `<div class="tcg-card-type-line">${esc(N.CARD_TYPES[card.type] || card.type)}${inst.frozen ? ' ❄' : ''}${inst.cantColorCall || inst.cantAttack ? ' 🚫' : ''}${app.engine.hasBlocker && app.engine.hasBlocker(inst) ? ' 🛡' : ''}${Array.isArray(inst.underCards) && inst.underCards.length > 0 ? ` 📦${inst.underCards.length}` : ''}${card.effectCode ? ' ⚡' : ''}</div>` : `${Array.isArray(inst.underCards) && inst.underCards.length > 0 ? `<div class="tcg-card-type-line">📦下:${inst.underCards.length}</div>` : ''}`}
         </div>
         ${opts.showActivate ? `<button type="button" class="card-activate-btn" data-activate-uid="${inst.uid}">起動</button>` : ''}
         <div class="tcg-card-bottom">

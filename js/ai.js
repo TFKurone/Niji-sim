@@ -101,6 +101,16 @@
       return colors;
     },
 
+    // 状態込みの実効カラー一覧（tempAllColors=全7色対応）
+    getEffectiveColors(inst) {
+      if (!inst || !inst.card) return [];
+      return inst.tempAllColors ? N.COLOR_ORDER : inst.card.colors || [];
+    },
+
+    hasColor(inst, color) {
+      return this.getEffectiveColors(inst).includes(color);
+    },
+
     // 裏向きカラーへのヒット確率（0〜1）を計算
     calcHitProbability(liverColors, remainingColors) {
       if (!remainingColors || remainingColors.length === 0) return 0;
@@ -131,9 +141,9 @@
       // 2. 確認済み・表向きカラー情報＆色一致ライバー
       const knownOppSlots = opp.colorLine.filter((slot) => slot.faceUp || slot.peekedBy[aiIdx]);
       score += knownOppSlots.length * w.knownColorInfo;
-      const myReady = me.field.filter((c) => !c.rested);
+      const myReadyCallers = me.field.filter((c) => !c.rested && !c.cantColorCall);
       knownOppSlots.forEach((slot) => {
-        if (myReady.some((l) => (l.card.colors || []).includes(slot.color))) {
+        if (myReadyCallers.some((l) => this.hasColor(l, slot.color))) {
           score += w.knownColorMatch;
         }
       });
@@ -144,8 +154,8 @@
 
       me.field.forEach((c) => {
         score += engine.getEffectivePower(aiIdx, c) * w.powerScale;
-        if (!c.rested) score += w.standBonus;
-        score += (c.card.colors || []).length * 6;
+        if (!c.rested && !c.cantAttack && !c.cantColorCall) score += w.standBonus;
+        score += this.getEffectiveColors(c).length * 6;
       });
       opp.field.forEach((c) => {
         score -= engine.getEffectivePower(1 - aiIdx, c) * w.powerScale;
@@ -301,20 +311,22 @@
       }
 
       if (s.phase === 'ACTION') {
-        const ready = p.field.filter((c) => !c.rested);
-        if (ready.length === 0 || (Math.random() < 0.25 && opp.colorLine.length > 0)) {
+        const canAttack = p.field.filter((c) => !c.rested && !c.cantAttack);
+        const canCall = p.field.filter((c) => !c.rested && !c.cantColorCall);
+        if ((canAttack.length === 0 && canCall.length === 0) || (Math.random() < 0.25 && opp.colorLine.length > 0)) {
           engine.nextPhase();
           return;
         }
-        const caller = ready[Math.floor(Math.random() * ready.length)];
         // ランダムにアタックまたはカラーコール
         const restedEnemies = opp.field.filter((e) => e.rested);
-        if (restedEnemies.length > 0 && Math.random() < 0.4) {
+        if (canAttack.length > 0 && restedEnemies.length > 0 && (canCall.length === 0 || Math.random() < 0.4)) {
+          const attacker = canAttack[Math.floor(Math.random() * canAttack.length)];
           const target = restedEnemies[Math.floor(Math.random() * restedEnemies.length)];
-          engine.attackLiver(pIdx, caller.uid, target.uid);
+          engine.attackLiver(pIdx, attacker.uid, target.uid);
           return;
         }
-        if (opp.colorLine.length > 0) {
+        if (canCall.length > 0 && opp.colorLine.length > 0) {
+          const caller = canCall[Math.floor(Math.random() * canCall.length)];
           const slot = opp.colorLine[Math.floor(Math.random() * opp.colorLine.length)];
           engine.colorCall(pIdx, caller.uid, slot.uid);
           return;
@@ -383,14 +395,15 @@
       }
 
       if (s.phase === 'ACTION') {
-        const ready = p.field.filter((c) => !c.rested);
-        if (ready.length === 0) {
+        const canCall = p.field.filter((c) => !c.rested && !c.cantColorCall);
+        const canAttack = p.field.filter((c) => !c.rested && !c.cantAttack);
+        if (canCall.length === 0 && canAttack.length === 0) {
           engine.nextPhase();
           return;
         }
         const knownSlots = opp.colorLine.filter((slot) => slot.faceUp || slot.peekedBy[pIdx]);
         for (const slot of knownSlots) {
-          const matcher = ready.find((l) => (l.card.colors || []).includes(slot.color));
+          const matcher = canCall.find((l) => this.hasColor(l, slot.color));
           if (matcher) {
             engine.colorCall(pIdx, matcher.uid, slot.uid);
             return;
@@ -401,7 +414,7 @@
           .sort((a, b) => engine.getEffectivePower(oppIdx, b) - engine.getEffectivePower(oppIdx, a));
         for (const enemy of restedEnemies) {
           const eP = engine.getEffectivePower(oppIdx, enemy);
-          const winners = ready
+          const winners = canAttack
             .filter((l) => engine.getEffectivePower(pIdx, l) > eP)
             .sort((a, b) => engine.getEffectivePower(pIdx, a) - engine.getEffectivePower(pIdx, b));
           if (winners.length > 0) {
@@ -410,8 +423,8 @@
           }
         }
         const hidden = opp.colorLine.filter((slot) => !slot.faceUp);
-        if (hidden.length > 0) {
-          const caller = [...ready].sort((a, b) => (b.card.colors || []).length - (a.card.colors || []).length)[0];
+        if (hidden.length > 0 && canCall.length > 0) {
+          const caller = [...canCall].sort((a, b) => this.getEffectiveColors(b).length - this.getEffectiveColors(a).length)[0];
           engine.colorCall(pIdx, caller.uid, hidden[0].uid);
           return;
         }
@@ -528,8 +541,9 @@
       if (s.phase === 'ACTION') {
         const p = s.players[pIdx];
         const opp = s.players[1 - pIdx];
-        const ready = p.field.filter((c) => !c.rested);
-        if (ready.length === 0) {
+        const canAttack = p.field.filter((c) => !c.rested && !c.cantAttack);
+        const canCall = p.field.filter((c) => !c.rested && !c.cantColorCall);
+        if (canAttack.length === 0 && canCall.length === 0) {
           engine.nextPhase();
           return;
         }
@@ -540,7 +554,7 @@
 
         // アタック候補
         const restedEnemies = opp.field.filter((e) => e.rested);
-        ready.forEach((att) => {
+        canAttack.forEach((att) => {
           restedEnemies.forEach((def) => {
             candidates.push({ type: 'ATTACK', attackerUid: att.uid, defenderUid: def.uid });
           });
@@ -549,9 +563,9 @@
         // カラーコール候補（既知スロットは個別、裏向き未知スロットは代表1枚で確率期待値計算）
         const knownSlots = opp.colorLine.filter((sl) => sl.faceUp || sl.peekedBy[pIdx]);
         const unknownSlots = opp.colorLine.filter((sl) => !sl.faceUp && !sl.peekedBy[pIdx]);
-        ready.forEach((caller) => {
+        canCall.forEach((caller) => {
           knownSlots.forEach((sl) => {
-            if ((caller.card.colors || []).includes(sl.color)) {
+            if (this.hasColor(caller, sl.color)) {
               candidates.push({ type: 'COLOR_CALL', callerUid: caller.uid, slotUid: sl.uid, deterministic: true });
             }
           });
@@ -871,8 +885,9 @@
       const p = s.players[pIdx];
       const oppIdx = 1 - pIdx;
       const opp = s.players[oppIdx];
-      const ready = p.field.filter((c) => !c.rested);
-      if (ready.length === 0) return null;
+      const canCall = p.field.filter((c) => !c.rested && !c.cantColorCall);
+      const canAttack = p.field.filter((c) => !c.rested && !c.cantAttack);
+      if (canCall.length === 0 && canAttack.length === 0) return null;
 
       const remainingColors = this.getRemainingHiddenColors(s, pIdx);
       const trigColors = this.getOpponentTriggerColors(opp);
@@ -886,9 +901,9 @@
         return aTrig - bTrig;
       });
       for (const slot of sortedKnown) {
-        const matchers = ready
-          .filter((l) => (l.card.colors || []).includes(slot.color))
-          .sort((a, b) => (a.card.colors || []).length - (b.card.colors || []).length || engine.getEffectivePower(pIdx, a) - engine.getEffectivePower(pIdx, b));
+        const matchers = canCall
+          .filter((l) => this.hasColor(l, slot.color))
+          .sort((a, b) => this.getEffectiveColors(a).length - this.getEffectiveColors(b).length || engine.getEffectivePower(pIdx, a) - engine.getEffectivePower(pIdx, b));
         if (matchers.length > 0) {
           return { type: 'COLOR_CALL', callerUid: matchers[0].uid, slotUid: slot.uid };
         }
@@ -901,7 +916,7 @@
       for (const enemy of restedEnemies) {
         const eP = engine.getEffectivePower(oppIdx, enemy);
         // アタック時バフも加味した実効パワーで勝てる味方を探す
-        const winners = ready
+        const winners = canAttack
           .filter((l) => this.getAttackingPower(engine, pIdx, l) > eP)
           .sort((a, b) => this.getAttackingPower(engine, pIdx, a) - this.getAttackingPower(engine, pIdx, b));
         if (winners.length > 0) {
@@ -909,7 +924,7 @@
         }
         // 相手がLv2以上のエースで、自分のLv0と相打ちできるなら狙う
         if (enemy.card.lv >= 2) {
-          const trader = ready.find((l) => l.card.lv === 0 && this.getAttackingPower(engine, pIdx, l) === eP);
+          const trader = canAttack.find((l) => l.card.lv === 0 && this.getAttackingPower(engine, pIdx, l) === eP);
           if (trader) {
             return { type: 'ATTACK', attackerUid: trader.uid, defenderUid: enemy.uid };
           }
@@ -918,11 +933,11 @@
 
       // 3. 裏向きカラーへの確率最大カラーコール
       const hiddenSlots = opp.colorLine.filter((sl) => !sl.faceUp && !sl.peekedBy[pIdx]);
-      if (hiddenSlots.length > 0) {
-        const rankedCallers = ready
+      if (hiddenSlots.length > 0 && canCall.length > 0) {
+        const rankedCallers = canCall
           .map((l) => ({
             inst: l,
-            prob: this.calcHitProbability(l.card.colors || [], remainingColors),
+            prob: this.calcHitProbability(this.getEffectiveColors(l), remainingColors),
             power: engine.getEffectivePower(pIdx, l)
           }))
           .filter((x) => x.prob > 0)
@@ -934,7 +949,7 @@
           return { type: 'COLOR_CALL', callerUid: top.inst.uid, slotUid: hiddenSlots[0].uid };
         }
         // 残り候補色と一致する色を持たない場合でも、未公開カラーがあればめくって情報公開する
-        return { type: 'COLOR_CALL', callerUid: ready[0].uid, slotUid: hiddenSlots[0].uid };
+        return { type: 'COLOR_CALL', callerUid: canCall[0].uid, slotUid: hiddenSlots[0].uid };
       }
 
       return null;
