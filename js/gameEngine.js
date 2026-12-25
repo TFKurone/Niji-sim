@@ -90,7 +90,9 @@
             uid: nextUid(`p${idx}_c`),
             card: JSON.parse(JSON.stringify(card)),
             rested: false,
+            frozen: false,
             tempPower: 0,
+            tempAllColors: false,
             activatedThisTurn: false
           }));
         this.shuffleArray(deckInstances);
@@ -265,13 +267,21 @@
       const drawCount = p.hand.length < N.RULES.START_DRAW_TARGET ? N.RULES.START_DRAW_TARGET - p.hand.length : 1;
       const actual = this.drawCards(pIdx, drawCount, true);
 
-      // フィールド・ステージのヨコをすべてタテに復帰
+      // フィールド・ステージのヨコをすべてタテに復帰（frozen状態のライバーは復帰スキップ）
+      const stoodUp = [];
       p.field.forEach((c) => {
-        c.rested = false;
+        if (c.frozen) {
+          c.frozen = false;
+          this.addLog(`❄ ${c.card.name} は効果によりタテになりませんでした。`);
+        } else if (c.rested) {
+          c.rested = false;
+          stoodUp.push(c);
+        }
       });
       if (p.stage) p.stage.rested = false;
 
-      this.addLog(`🌅 スタートフェイズ：${actual}枚ドローし、ヨコのカードをすべてタテに戻しました。`);
+      this.addLog(`🌅 スタートフェイズ：${actual}枚ドローし、ヨコのカードをタテに戻しました。`);
+      stoodUp.forEach((c) => N.EffectEngine.enqueueAndRun(this, pIdx, c, 'ON_STAND'));
       if (s.phase !== 'GAME_OVER') {
         s.phase = 'MAIN';
       }
@@ -444,6 +454,126 @@
       return { ok: true };
     }
 
+    // カードがブロッカー能力を持つか判定
+    hasBlocker(inst) {
+      if (!inst || !inst.card) return false;
+      const code = inst.card.effectCode || '';
+      if (code.toUpperCase().includes('BLOCKER')) return true;
+      const txt = inst.card.effectText || '';
+      return txt.includes('■ブロッカー');
+    }
+
+    // 攻撃／カラーコール時のブロッカー割込チェック
+    tryBlockerIntercept(attackerIdx, attacker, onProceed, onBlockedBattle) {
+      const oppIdx = 1 - attackerIdx;
+      const opp = this.state.players[oppIdx];
+      const blockers = opp.field.filter((c) => !c.rested && this.hasBlocker(c));
+      if (blockers.length === 0) {
+        onProceed();
+        return;
+      }
+
+      // オンライン時は相手側選択でフリーズしないよう、現在操作側以外はスキップ（手動補助対応）
+      if (this.state.mode === 'online' || this.state.mode === 'solo') {
+        onProceed();
+        return;
+      }
+
+      if (opp.isCpu) {
+        // CPUブロッカー判断：勝てる相手、またはにじエリア6枚（リーサル危機）ならブロック
+        const atkP = this.getEffectivePower(attackerIdx, attacker);
+        const winner = blockers.find((b) => this.getEffectivePower(oppIdx, b) > atkP);
+        const pick = winner || (opp.rainbowArea.length >= 6 ? blockers[0] : null);
+        if (pick) {
+          pick.rested = true;
+          this.addLog(`🛡 ${opp.name} が ${pick.card.name} の【ブロッカー】を発動！元の行動を中止しバトル！`);
+          onBlockedBattle(pick.uid);
+        } else {
+          onProceed();
+        }
+        return;
+      }
+
+      // 人間プレイヤーにブロッカー発動確認モーダルを出す
+      this.state.pendingChoice = {
+        type: 'SELECT_CARD',
+        playerIndex: oppIdx,
+        title: `🛡 ブロッカー発動確認（${attacker.card.name} の行動を中止してバトルしますか？）`,
+        options: [
+          { uid: '__NO_BLOCK__', card: null, label: '発動しない（そのまま通す）' },
+          ...blockers.map((b) => ({
+            uid: b.uid,
+            card: b.card,
+            label: `🛡 ${b.card.name} でブロック (P:${this.getEffectivePower(oppIdx, b)})`
+          }))
+        ],
+        count: 1,
+        onResolve: (selectedUids) => {
+          const picked = selectedUids[0];
+          if (!picked || picked === '__NO_BLOCK__') {
+            onProceed();
+          } else {
+            const blocker = opp.field.find((c) => c.uid === picked && !c.rested);
+            if (blocker) {
+              blocker.rested = true;
+              this.addLog(`🛡 ${opp.name} が ${blocker.card.name} の【ブロッカー】を発動！元の行動を中止しバトル！`);
+              onBlockedBattle(blocker.uid);
+            } else {
+              onProceed();
+            }
+          }
+        }
+      };
+    }
+
+    // バトル共通解決処理
+    resolveBattle(pIdx, attackerUid, defenderUid) {
+      const p = this.state.players[pIdx];
+      const opp = this.state.players[1 - pIdx];
+      const stillA = p.field.find((c) => c.uid === attackerUid);
+      const stillD = opp.field.find((c) => c.uid === defenderUid);
+      if (!stillA || !stillD) return;
+
+      const atkPower = this.getEffectivePower(pIdx, stillA);
+      const defPower = this.getEffectivePower(1 - pIdx, stillD);
+      this.addLog(`💥 パワー比較：${stillA.card.name} (${atkPower}) vs ${stillD.card.name} (${defPower})`);
+
+      if (atkPower > defPower) {
+        opp.field = opp.field.filter((c) => c.uid !== stillD.uid);
+        stillD.rested = false;
+        stillD.frozen = false;
+        stillD.tempPower = 0;
+        opp.log.push(stillD);
+        this.addLog(`🏆 ${stillA.card.name} がバトル勝利！相手の ${stillD.card.name} をログ送り！`);
+        N.EffectEngine.enqueueAndRun(this, pIdx, stillA, 'ON_BATTLE_WIN');
+        N.EffectEngine.enqueueAndRun(this, 1 - pIdx, stillD, 'ON_DESTROYED_BATTLE');
+      } else if (defPower > atkPower) {
+        p.field = p.field.filter((c) => c.uid !== stillA.uid);
+        stillA.rested = false;
+        stillA.frozen = false;
+        stillA.tempPower = 0;
+        p.log.push(stillA);
+        this.addLog(`🛡 ${stillD.card.name} が返り討ち！${stillA.card.name} はログ送り。`);
+        N.EffectEngine.enqueueAndRun(this, 1 - pIdx, stillD, 'ON_BATTLE_WIN');
+        N.EffectEngine.enqueueAndRun(this, pIdx, stillA, 'ON_DESTROYED_BATTLE');
+      } else {
+        // 公式Q&A準拠：同点は双方ログ送り＆【バトル勝利時】は発動しない
+        p.field = p.field.filter((c) => c.uid !== stillA.uid);
+        opp.field = opp.field.filter((c) => c.uid !== stillD.uid);
+        stillA.rested = false;
+        stillA.frozen = false;
+        stillA.tempPower = 0;
+        stillD.rested = false;
+        stillD.frozen = false;
+        stillD.tempPower = 0;
+        p.log.push(stillA);
+        opp.log.push(stillD);
+        this.addLog(`⚖ パワー同点のため相打ち！双方ログ送り（※バトル勝利時は発動しません）。`);
+        N.EffectEngine.enqueueAndRun(this, pIdx, stillA, 'ON_DESTROYED_BATTLE');
+        N.EffectEngine.enqueueAndRun(this, 1 - pIdx, stillD, 'ON_DESTROYED_BATTLE');
+      }
+    }
+
     // アクションフェイズ：相手ヨコライバーへのアタック（バトル）
     attackLiver(pIdx, attackerUid, defenderUid) {
       const s = this.state;
@@ -467,52 +597,22 @@
       // 【アタック時】効果を先に解決
       N.EffectEngine.enqueueAndRun(this, pIdx, attacker, 'ON_ATTACK');
 
-      // もしアタック時効果で対象選択待ちに入っていなければ即バトル解決
-      const finishBattle = () => {
-        // まだ双方フィールドに残っているか確認
-        const stillA = p.field.find((c) => c.uid === attackerUid);
-        const stillD = opp.field.find((c) => c.uid === defenderUid);
-        if (!stillA || !stillD) return;
-
-        const atkPower = this.getEffectivePower(pIdx, stillA);
-        const defPower = this.getEffectivePower(1 - pIdx, stillD);
-        this.addLog(`💥 パワー比較：${stillA.card.name} (${atkPower}) vs ${stillD.card.name} (${defPower})`);
-
-        if (atkPower > defPower) {
-          opp.field = opp.field.filter((c) => c.uid !== stillD.uid);
-          stillD.rested = false;
-          stillD.tempPower = 0;
-          opp.log.push(stillD);
-          this.addLog(`🏆 ${stillA.card.name} がバトル勝利！相手の ${stillD.card.name} をログ送り！`);
-          N.EffectEngine.enqueueAndRun(this, pIdx, stillA, 'ON_BATTLE_WIN');
-        } else if (defPower > atkPower) {
-          p.field = p.field.filter((c) => c.uid !== stillA.uid);
-          stillA.rested = false;
-          stillA.tempPower = 0;
-          p.log.push(stillA);
-          this.addLog(`🛡 ${stillD.card.name} が返り討ち！${stillA.card.name} はログ送り。`);
-          N.EffectEngine.enqueueAndRun(this, 1 - pIdx, stillD, 'ON_BATTLE_WIN');
-        } else {
-          // 公式Q&A準拠：同点は双方ログ送り＆【バトル勝利時】は発動しない
-          p.field = p.field.filter((c) => c.uid !== stillA.uid);
-          opp.field = opp.field.filter((c) => c.uid !== stillD.uid);
-          stillA.rested = false;
-          stillA.tempPower = 0;
-          stillD.rested = false;
-          stillD.tempPower = 0;
-          p.log.push(stillA);
-          opp.log.push(stillD);
-          this.addLog(`⚖ パワー同点のため相打ち！双方ログ送り（※バトル勝利時は発動しません）。`);
-        }
+      const proceedToBlockOrBattle = () => {
+        this.tryBlockerIntercept(
+          pIdx,
+          attacker,
+          () => this.resolveBattle(pIdx, attackerUid, defenderUid),
+          (blockerUid) => this.resolveBattle(pIdx, attackerUid, blockerUid)
+        );
       };
 
       if (!s.pendingChoice) {
-        finishBattle();
+        proceedToBlockOrBattle();
       } else {
         const origResolve = s.pendingChoice.onResolve;
         s.pendingChoice.onResolve = (uids) => {
           origResolve(uids);
-          finishBattle();
+          proceedToBlockOrBattle();
         };
       }
 
@@ -535,46 +635,55 @@
       if (caller.rested) return { ok: false, error: 'ヨコ向きのライバーはカラーコールできません。' };
       if (slotIdx < 0) return { ok: false, error: '相手のカラーカードが見つかりません。' };
 
-      const slot = opp.colorLine[slotIdx];
-      const wasFaceDown = !slot.faceUp;
-
       this.pushSnapshot();
       caller.rested = true;
-      slot.faceUp = true;
 
-      const colInfo = N.COLORS[slot.color];
-      const colName = colInfo ? colInfo.name : slot.color;
-      const callerColors = caller.card.colors || [];
-      const isMatch = callerColors.includes(slot.color);
+      let result = { ok: true, matched: false, color: opp.colorLine[slotIdx].color };
 
-      this.addLog(`🌈 ${p.name} の ${caller.card.name} がカラーコール！ → 相手のカラーカードは【${colName}】！`);
+      const doActualColorCall = () => {
+        const curIdx = opp.colorLine.findIndex((c) => c.uid === colorSlotUid);
+        if (curIdx < 0) return;
+        const slot = opp.colorLine[curIdx];
+        const wasFaceDown = !slot.faceUp;
+        slot.faceUp = true;
 
-      // ターンプレイヤーのカラーコール時効果
-      N.EffectEngine.enqueueAndRun(this, pIdx, caller, 'ON_COLOR_CALL');
+        const colInfo = N.COLORS[slot.color];
+        const colName = colInfo ? colInfo.name : slot.color;
+        const callerColors = caller.tempAllColors ? N.COLOR_ORDER : caller.card.colors || [];
+        const isMatch = callerColors.includes(slot.color);
+        result.matched = isMatch;
+        result.color = slot.color;
 
-      if (isMatch) {
-        // 成功：相手のにじエリアへ移動
-        const [moved] = opp.colorLine.splice(slotIdx, 1);
-        opp.rainbowArea.push(moved);
-        this.addLog(`🎉 カラーコール成功！【${colName}】が相手のにじエリアへ（現在 ${opp.rainbowArea.length}/7色）！`);
-        // ターンプレイヤーの成功時効果（同時発動ルール：ターンプレイヤー→非ターンプレイヤー）
-        N.EffectEngine.enqueueAndRun(this, pIdx, caller, 'ON_COLOR_CALL_SUCCESS');
-      } else {
-        this.addLog(`💨 色不一致で失敗（${caller.card.name} の色: ${callerColors.map((c) => N.COLORS[c]?.name || c).join('/') || 'なし'}）。カードは表向きのまま残ります。`);
-      }
+        this.addLog(`🌈 ${p.name} の ${caller.card.name} がカラーコール！ → 相手のカラーカードは【${colName}】！`);
+        N.EffectEngine.enqueueAndRun(this, pIdx, caller, 'ON_COLOR_CALL');
 
-      // 非ターンプレイヤーの【トリガー】判定（裏向きから表になった時）
-      if (wasFaceDown) {
-        // チャンネルカード・ステージ・フィールドのトリガー効果をチェック
-        N.EffectEngine.enqueueAndRun(this, 1 - pIdx, opp.channel, 'TRIGGER', { color: slot.color });
-        if (opp.stage) N.EffectEngine.enqueueAndRun(this, 1 - pIdx, opp.stage, 'TRIGGER', { color: slot.color });
-        opp.field.forEach((f) => N.EffectEngine.enqueueAndRun(this, 1 - pIdx, f, 'TRIGGER', { color: slot.color }));
-      }
+        if (isMatch) {
+          const [moved] = opp.colorLine.splice(curIdx, 1);
+          opp.rainbowArea.push(moved);
+          this.addLog(`🎉 カラーコール成功！【${colName}】が相手のにじエリアへ（現在 ${opp.rainbowArea.length}/7色）！`);
+          N.EffectEngine.enqueueAndRun(this, pIdx, caller, 'ON_COLOR_CALL_SUCCESS');
+        } else {
+          this.addLog(`💨 色不一致で失敗（${caller.card.name} の色: ${callerColors.map((c) => N.COLORS[c]?.name || c).join('/') || 'なし'}）。カードは表向きのまま残ります。`);
+        }
 
-      // 7色達成勝利チェック
-      this.checkRainbowVictory();
+        if (wasFaceDown) {
+          N.EffectEngine.enqueueAndRun(this, 1 - pIdx, opp.channel, 'TRIGGER', { color: slot.color });
+          if (opp.stage) N.EffectEngine.enqueueAndRun(this, 1 - pIdx, opp.stage, 'TRIGGER', { color: slot.color });
+          opp.field.forEach((f) => N.EffectEngine.enqueueAndRun(this, 1 - pIdx, f, 'TRIGGER', { color: slot.color }));
+        }
+
+        this.checkRainbowVictory();
+      };
+
+      this.tryBlockerIntercept(
+        pIdx,
+        caller,
+        doActualColorCall,
+        (blockerUid) => this.resolveBattle(pIdx, callerUid, blockerUid)
+      );
+
       this.emit();
-      return { ok: true, matched: isMatch, color: slot.color };
+      return result;
     }
 
     // セットフェイズ：手札から1枚まで裏向きでセットエリアへ
@@ -628,10 +737,17 @@
     // エンドフェイズ＆ターン交代
     endTurn() {
       const s = this.state;
-      // ターン中の一時パワー修正を全リセット
+      const activeP = s.players[s.activePlayer];
+      // 【ターン終了時】効果を実行
+      activeP.field.forEach((c) => N.EffectEngine.enqueueAndRun(this, s.activePlayer, c, 'ON_TURN_END'));
+      if (activeP.stage) N.EffectEngine.enqueueAndRun(this, s.activePlayer, activeP.stage, 'ON_TURN_END');
+      if (activeP.channel) N.EffectEngine.enqueueAndRun(this, s.activePlayer, activeP.channel, 'ON_TURN_END');
+
+      // ターン中の一時パワー修正・全色付与を全リセット
       s.players.forEach((p) => {
         p.field.forEach((c) => {
           c.tempPower = 0;
+          c.tempAllColors = false;
         });
       });
 

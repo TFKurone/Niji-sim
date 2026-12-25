@@ -102,7 +102,10 @@
           <option value="0">Lv 0</option>
           <option value="1">Lv 1</option>
           <option value="2">Lv 2</option>
-          <option value="3+">Lv 3以上</option>
+          <option value="3">Lv 3</option>
+          <option value="4">Lv 4</option>
+          <option value="5">Lv 5</option>
+          <option value="6+">Lv 6以上</option>
         </select>
       </div>
       <div class="search-row">
@@ -192,10 +195,13 @@
 
     return cards.filter((c) => {
       if (q.type && c.type !== q.type) return false;
-      if (q.cardClass && c.cardClass !== q.cardClass) return false;
+      if (q.cardClass) {
+        const clsList = c.cardClasses && c.cardClasses.length > 0 ? c.cardClasses : c.cardClass ? [c.cardClass] : [];
+        if (!clsList.includes(q.cardClass)) return false;
+      }
       if (q.lv !== '') {
-        if (q.lv === '3+') {
-          if (c.lv < 3) return false;
+        if (q.lv === '6+') {
+          if (c.lv < 6) return false;
         } else if (c.lv !== parseInt(q.lv, 10)) {
           return false;
         }
@@ -263,6 +269,7 @@
           </div>
           <div style="margin-bottom:8px;">色: ${colorBadges || '<span style="color:#94a3b8;">なし</span>'}</div>
           ${card.limit ? `<div style="margin-bottom:6px;font-size:0.82rem;color:#b45309;font-weight:700;">限定条件: ${esc(card.limit)}</div>` : ''}
+          ${card.restriction ? `<div style="margin-bottom:6px;font-size:0.82rem;color:#be123c;font-weight:700;">使用制限: ${esc(card.restriction)}（デッキ合計1枚まで）</div>` : ''}
           <div class="catalog-tags" style="margin-bottom:10px;">
             ${(card.tags || []).map((t) => `<span class="tag-pill">${esc(t)}</span>`).join('')}
           </div>
@@ -871,7 +878,7 @@
         </div>
         <div class="tcg-card-mid">
           <div class="tcg-card-name">${esc(card.name)}</div>
-          ${!opts.compact ? `<div class="tcg-card-type-line">${esc(N.CARD_TYPES[card.type] || card.type)}${card.effectCode ? ' ⚡' : ''}</div>` : ''}
+          ${!opts.compact ? `<div class="tcg-card-type-line">${esc(N.CARD_TYPES[card.type] || card.type)}${inst.frozen ? ' ❄' : ''}${app.engine.hasBlocker && app.engine.hasBlocker(inst) ? ' 🛡' : ''}${card.effectCode ? ' ⚡' : ''}</div>` : ''}
         </div>
         ${opts.showActivate ? `<button type="button" class="card-activate-btn" data-activate-uid="${inst.uid}">起動</button>` : ''}
         <div class="tcg-card-bottom">

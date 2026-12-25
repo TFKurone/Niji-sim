@@ -252,8 +252,10 @@
         case 'STAND_SELF': {
           const src = findSource();
           if (src) {
+            const wasRested = src.rested;
             src.rested = false;
             engine.addLog(`${logPrefix}${src.card.name} をタテ向きに戻した！`);
+            if (wasRested) N.EffectEngine.enqueueAndRun(engine, pIdx, src, 'ON_STAND');
           }
           break;
         }
@@ -266,6 +268,7 @@
             candidates.slice(0, n).forEach((t) => {
               t.rested = false;
               engine.addLog(`${logPrefix}${t.card.name} をタテ向きにした。`);
+              N.EffectEngine.enqueueAndRun(engine, pIdx, t, 'ON_STAND');
             });
           } else {
             state.pendingChoice = {
@@ -278,13 +281,101 @@
                 selectedUids.forEach((uid) => {
                   const t = player.field.find((c) => c.uid === uid);
                   if (t) {
+                    const wasRested = t.rested;
                     t.rested = false;
                     engine.addLog(`${logPrefix}${t.card.name} をタテ向きにした。`);
+                    if (wasRested) N.EffectEngine.enqueueAndRun(engine, pIdx, t, 'ON_STAND');
                   }
                 });
               }
             };
           }
+          break;
+        }
+
+        case 'FREEZE_ENEMY': {
+          const candidates = opp.field.filter((c) => c.rested);
+          if (candidates.length === 0) {
+            engine.addLog(`${logPrefix}対象のヨコ向き相手ライバーがいません。`);
+            break;
+          }
+          const n = Math.min(Math.max(1, numArg), candidates.length);
+          if (candidates.length <= n || isCpu) {
+            const sorted = [...candidates].sort((a, b) => engine.getEffectivePower(oppIdx, b) - engine.getEffectivePower(oppIdx, a));
+            sorted.slice(0, n).forEach((t) => {
+              t.frozen = true;
+              engine.addLog(`${logPrefix}相手の ${t.card.name} は次のスタートフェイズにタテにならない！`);
+            });
+          } else {
+            state.pendingChoice = {
+              type: 'SELECT_CARD',
+              playerIndex: pIdx,
+              title: `${item.sourceName}: 次のスタートフェイズにタテ復帰不可にする相手ヨコライバーを選択`,
+              options: candidates.map((c) => ({ uid: c.uid, card: c.card, label: `${c.card.name} (P:${engine.getEffectivePower(oppIdx, c)})` })),
+              count: n,
+              onResolve: (selectedUids) => {
+                selectedUids.forEach((uid) => {
+                  const t = opp.field.find((c) => c.uid === uid);
+                  if (t) {
+                    t.frozen = true;
+                    engine.addLog(`${logPrefix}相手の ${t.card.name} は次のスタートフェイズにタテにならない！`);
+                  }
+                });
+              }
+            };
+          }
+          break;
+        }
+
+        case 'ALL_COLORS_SELF': {
+          const src = findSource();
+          if (src) {
+            src.tempAllColors = true;
+            engine.addLog(`${logPrefix}このターン中、${src.card.name} はすべての色（7色）を得た！`);
+          }
+          break;
+        }
+
+        case 'REVEAL_OPP_COLOR': {
+          const hidden = opp.colorLine.filter((slot) => !slot.faceUp);
+          if (hidden.length === 0) {
+            engine.addLog(`${logPrefix}相手の裏向きカラーカードがありません。`);
+            break;
+          }
+          const n = Math.min(Math.max(1, numArg), hidden.length);
+          const revealSlot = (slot) => {
+            slot.faceUp = true;
+            const colInfo = N.COLORS[slot.color];
+            engine.addLog(`${logPrefix}相手のカラーカードを表にした（【${colInfo ? colInfo.name : slot.color}】）！`);
+            // 非ターンプレイヤーのトリガー判定
+            if (oppIdx !== state.activePlayer) {
+              N.EffectEngine.enqueueAndRun(engine, oppIdx, opp.channel, 'TRIGGER', { color: slot.color });
+              if (opp.stage) N.EffectEngine.enqueueAndRun(engine, oppIdx, opp.stage, 'TRIGGER', { color: slot.color });
+              opp.field.forEach((f) => N.EffectEngine.enqueueAndRun(engine, oppIdx, f, 'TRIGGER', { color: slot.color }));
+            }
+          };
+          if (hidden.length <= n || isCpu) {
+            hidden.slice(0, n).forEach(revealSlot);
+          } else {
+            state.pendingChoice = {
+              type: 'SELECT_CARD',
+              playerIndex: pIdx,
+              title: `${item.sourceName}: 表向きにする相手の裏向きカラーを${n}枚選択`,
+              options: hidden.map((slot) => ({ uid: slot.uid, card: null, label: `相手のカラーライン #${opp.colorLine.indexOf(slot) + 1}` })),
+              count: n,
+              onResolve: (selectedUids) => {
+                selectedUids.forEach((uid) => {
+                  const slot = opp.colorLine.find((s) => s.uid === uid);
+                  if (slot && !slot.faceUp) revealSlot(slot);
+                });
+              }
+            };
+          }
+          break;
+        }
+
+        case 'BLOCKER': {
+          // 常時キーワード能力のためキュー実行時は何もしない
           break;
         }
 

@@ -201,51 +201,106 @@
     return true;
   };
 
-  // カードデータ1件の正規化
-  N.normalizeCard = function (raw) {
-    const id = String(raw.id || '').trim();
-    const name = String(raw.name || '').trim();
-    const type = N.normalizeType(raw.type);
-    const cardClass = type === 'COLOR' ? '' : N.normalizeClass(raw.cardClass || raw.class);
+  // ハイフン等の欠損プレースホルダを空文字へ正規化
+  function cleanCell(val) {
+    const s = String(val === undefined || val === null ? '' : val).trim();
+    if (!s || /^[-－―—–]+$/.test(s)) return '';
+    return s;
+  }
 
-    // 色配列（"R,O,Y" / "赤/橙" / 配列 すべて対応）
+  // 有効な画像URLかどうか判定（「公式画像を開く」等のリンクテキスト誤認識を防止）
+  function sanitizeImageUrl(raw) {
+    const s = cleanCell(raw);
+    if (!s) return '';
+    if (/^(https?:\/\/|data:image\/|blob:)/i.test(s)) return s;
+    return '';
+  }
+
+  // カードデータ1件の正規化（複数クラス・カンマ付きパワー・ハイフン欠損・使用制限対応）
+  N.normalizeCard = function (raw) {
+    const id = cleanCell(raw.id);
+    const type = N.normalizeType(raw.type);
+
+    // 複数クラス対応（例: "太陽 / 星" -> cardClasses: ['SOL', 'STELLA']）
+    let cardClasses = [];
+    if (type !== 'COLOR') {
+      if (Array.isArray(raw.cardClasses)) {
+        cardClasses = raw.cardClasses.map(N.normalizeClass).filter(Boolean);
+      } else {
+        const rawCls = cleanCell(raw.cardClass || raw.class);
+        if (rawCls) {
+          cardClasses = rawCls
+            .split(/[,/|、・\s]+/)
+            .map(N.normalizeClass)
+            .filter(Boolean);
+        }
+      }
+      cardClasses = Array.from(new Set(cardClasses));
+    }
+    const cardClass = cardClasses[0] || '';
+
+    // 色配列（"R O" / "R,O,Y" / "赤/橙" / 配列 すべて対応）
     let colors = [];
     if (Array.isArray(raw.colors)) {
       colors = raw.colors.map(N.normalizeColor).filter(Boolean);
-    } else if (raw.colors || raw.color) {
-      colors = String(raw.colors || raw.color)
-        .split(/[,/|、・\s]+/)
-        .map(N.normalizeColor)
-        .filter(Boolean);
+    } else {
+      const rawCol = cleanCell(raw.colors || raw.color);
+      if (rawCol) {
+        colors = rawCol
+          .split(/[,/|、・\s]+/)
+          .map(N.normalizeColor)
+          .filter(Boolean);
+      }
     }
     colors = Array.from(new Set(colors));
 
-    // タグ配列（"#ライブ,#歌枠" や "ライブ 歌枠" 対応）
+    // カラーカードで名前が「-」や空欄なら自動で分かりやすい名前を付与
+    let name = cleanCell(raw.name);
+    if (!name && type === 'COLOR' && colors[0] && N.COLORS[colors[0]]) {
+      name = `カラーカード：${N.COLORS[colors[0]].name}`;
+    }
+
+    // タグ配列（"#囚人 #弾丸" や カンマ区切り対応、ハイフン除外）
     let tags = [];
     if (Array.isArray(raw.tags)) {
-      tags = raw.tags.map((t) => String(t).trim()).filter(Boolean);
-    } else if (raw.tags) {
-      tags = String(raw.tags)
-        .split(/[,/|、\s]+/)
-        .map((t) => t.trim())
-        .filter(Boolean);
+      tags = raw.tags.map(cleanCell).filter(Boolean);
+    } else {
+      const rawTags = cleanCell(raw.tags);
+      if (rawTags) {
+        tags = rawTags
+          .split(/[,/|、\s]+/)
+          .map(cleanCell)
+          .filter(Boolean);
+      }
     }
-    tags = tags.map((t) => (t.startsWith('#') ? t : `#${t}`));
+    tags = Array.from(new Set(tags.map((t) => (t.startsWith('#') ? t : `#${t}`))));
+
+    // 数値（"5,000" のようなカンマ区切り数値も安全にパース）
+    const parseNum = (v) => {
+      const s = cleanCell(v).replace(/,/g, '');
+      const n = parseInt(s, 10);
+      return Number.isFinite(n) ? Math.max(0, n) : 0;
+    };
+
+    // 画像URL：imageDirectUrl があれば優先し、有効なURLのみ採用
+    const imageUrl = sanitizeImageUrl(raw.imageDirectUrl) || sanitizeImageUrl(raw.imageUrl || raw.image_url || raw.image);
 
     return {
       id: id || `CARD-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       name: name || '無名カード',
       type,
       cardClass,
+      cardClasses,
       colors,
-      lv: Number.isFinite(Number(raw.lv)) ? Math.max(0, parseInt(raw.lv, 10)) : 0,
-      power: Number.isFinite(Number(raw.power)) ? Math.max(0, parseInt(raw.power, 10)) : 0,
+      lv: parseNum(raw.lv),
+      power: parseNum(raw.power),
       tags,
-      limit: String(raw.limit || '').trim(),
-      rarity: String(raw.rarity || '').trim(),
-      effectText: String(raw.effectText || raw.effect_text || raw.text || '').trim(),
-      effectCode: String(raw.effectCode || raw.effect_code || '').trim(),
-      imageUrl: String(raw.imageUrl || raw.image_url || raw.image || '').trim()
+      limit: cleanCell(raw.limit),
+      restriction: cleanCell(raw.restriction),
+      rarity: cleanCell(raw.rarity),
+      effectText: cleanCell(raw.effectText || raw.effect_text || raw.text),
+      effectCode: cleanCell(raw.effectCode || raw.effect_code),
+      imageUrl
     };
   };
 
@@ -315,12 +370,14 @@
       'colors': 'colors', 'color': 'colors', '色': 'colors', 'カラー': 'colors',
       'lv': 'lv', 'level': 'lv', 'レベル': 'lv', 'コスト': 'lv',
       'power': 'power', 'パワー': 'power',
-      'tags': 'tags', 'tag': 'tags', 'タグ': 'tags', '#': 'tags', '特徴': 'tags',
+      'tags': 'tags', 'tag': 'tags', 'タグ': 'tags', '#タグ': 'tags', '#': 'tags', '特徴': 'tags',
       'limit': 'limit', '限定': 'limit', '限定条件': 'limit',
+      'restriction': 'restriction', '使用制限': 'restriction', '制限': 'restriction',
       'rarity': 'rarity', 'レアリティ': 'rarity', 'レア': 'rarity',
       'effecttext': 'effectText', 'effect_text': 'effectText', '効果': 'effectText', '効果テキスト': 'effectText', 'テキスト': 'effectText',
       'effectcode': 'effectCode', 'effect_code': 'effectCode', '自動効果': 'effectCode', '効果コード': 'effectCode',
-      'imageurl': 'imageUrl', 'image_url': 'imageUrl', 'image': 'imageUrl', '画像': 'imageUrl', '画像url': 'imageUrl'
+      'imageurl': 'imageUrl', 'image_url': 'imageUrl', 'image': 'imageUrl', '画像': 'imageUrl', '画像url': 'imageUrl',
+      'imagedirecturl': 'imageDirectUrl', '画像直url': 'imageDirectUrl', '画像直リンク': 'imageDirectUrl'
     };
 
     const headers = nonEmpty[0].map((h) => {
@@ -357,12 +414,13 @@
         c.id,
         c.name,
         c.type,
-        c.cardClass,
+        (c.cardClasses && c.cardClasses.length > 0 ? c.cardClasses.join('/') : c.cardClass),
         (c.colors || []).join(','),
         c.lv,
         c.power,
         (c.tags || []).join(' '),
         c.limit,
+        c.restriction || '',
         c.rarity,
         c.effectText,
         c.effectCode,
@@ -514,11 +572,20 @@
       errors.push(`メインデッキはちょうど${N.RULES.DECK_SIZE}枚必要です（現在 ${cards.length}枚）。`);
     }
 
-    // 同番号4枚制限・クラス一致・限定条件チェック
+    // 同番号4枚制限・クラス一致（デュアルクラス対応）・限定条件・IRIS ONE（合計1枚）チェック
     const counts = new Map();
+    let irisOneCount = 0;
     cards.forEach((cid) => {
       counts.set(cid, (counts.get(cid) || 0) + 1);
     });
+
+    const channelClasses = channel
+      ? channel.cardClasses && channel.cardClasses.length > 0
+        ? channel.cardClasses
+        : channel.cardClass
+        ? [channel.cardClass]
+        : []
+      : [];
 
     counts.forEach((cnt, cid) => {
       const card = cardMap.get(cid);
@@ -532,19 +599,45 @@
       if (cnt > N.RULES.MAX_SAME_CARD) {
         errors.push(`同じカード番号は${N.RULES.MAX_SAME_CARD}枚までです: ${card.name} (${cnt}枚)`);
       }
-      if (channel && card.cardClass && card.cardClass !== channel.cardClass) {
-        errors.push(`チャンネルと異なるクラスです: ${card.name}`);
+      if (card.restriction && card.restriction.toUpperCase().includes('IRIS ONE')) {
+        irisOneCount += cnt;
       }
-      // 限定条件（チャンネルのタグまたは名前に一致するか）
+
+      // クラス一致（デュアルクラスはいずれかがチャンネルクラスと一致すればOK）
+      const cardClasses = card.cardClasses && card.cardClasses.length > 0 ? card.cardClasses : card.cardClass ? [card.cardClass] : [];
+      if (channel && channelClasses.length > 0 && cardClasses.length > 0) {
+        const classMatch = cardClasses.some((cc) => channelClasses.includes(cc));
+        if (!classMatch) {
+          errors.push(`チャンネルと異なるクラスです: ${card.name}`);
+        }
+      }
+
+      // 限定条件（同じ# / 「キャラ名」 / #タグ名）
       if (channel && card.limit) {
         const lim = card.limit.trim();
-        const matchesTag = (channel.tags || []).some((t) => t === lim || t === `#${lim}`);
-        const matchesName = channel.name.includes(lim);
-        if (!matchesTag && !matchesName) {
+        let ok = false;
+        if (lim === '同じ#' || lim === '同じタグ') {
+          const chTags = new Set(channel.tags || []);
+          ok = (card.tags || []).some((t) => chTags.has(t));
+        } else {
+          const quoted = lim.match(/^「(.+)」$/);
+          if (quoted) {
+            ok = channel.name.includes(quoted[1]);
+          } else {
+            const matchesTag = (channel.tags || []).some((t) => t === lim || t === `#${lim}`);
+            const matchesName = channel.name.includes(lim);
+            ok = matchesTag || matchesName;
+          }
+        }
+        if (!ok) {
           errors.push(`限定条件「${lim}」をチャンネルが満たしていません: ${card.name}`);
         }
       }
     });
+
+    if (irisOneCount > 1) {
+      errors.push(`「IRIS ONE」カードはデッキ全体で合計1枚までです（現在 ${irisOneCount}枚）。`);
+    }
 
     // カラーカード7色チェック
     const colorIds = deck.colorIds || [];

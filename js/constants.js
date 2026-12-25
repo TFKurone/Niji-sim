@@ -106,31 +106,39 @@
     { id: 'ON_EVENT', label: '【イベント】' },
     { id: 'ON_ATTACK', label: '【アタック時】' },
     { id: 'ON_BATTLE_WIN', label: '【バトル勝利時】' },
+    { id: 'ON_DESTROYED_BATTLE', label: '【バトル敗北時】' },
     { id: 'ON_COLOR_CALL', label: '【カラーコール時】' },
     { id: 'ON_COLOR_CALL_SUCCESS', label: '【カラーコール成功時】' },
+    { id: 'ON_STAND', label: '【タテになった時】' },
+    { id: 'ON_TURN_END', label: '【ターン終了時】' },
     { id: 'ACTIVATE_MAIN', label: '【起動メイン】' },
     { id: 'TRIGGER', label: '【トリガー】' },
-    { id: 'STATIC', label: '【常時】' }
+    { id: 'STATIC', label: '【常時】' },
+    { id: 'KEYWORD', label: '【キーワード能力】' }
   ];
 
   // 自動効果アクション定義
   N.EFFECT_ACTIONS = [
+    { id: 'BLOCKER', label: 'ブロッカー（攻撃/コール肩代わり）', argHint: '引数不要 (KEYWORD:BLOCKER)' },
     { id: 'DRAW', label: 'カードを引く', argHint: '枚数 (例: 1)' },
     { id: 'BUFF_SELF', label: '自身のパワー+', argHint: '数値 (例: 2000)' },
     { id: 'BUFF_ALLY', label: '味方1体のパワー+', argHint: '数値 (例: 2000)' },
     { id: 'BUFF_ALL_ALLIES', label: '味方全体のパワー+', argHint: '数値 (例: 1000)' },
     { id: 'DEBUFF_ENEMY', label: '相手1体のパワー-', argHint: '数値 (例: 2000)' },
     { id: 'REST_ENEMY', label: '相手ライバーをヨコにする', argHint: '枚数 (例: 1)' },
+    { id: 'FREEZE_ENEMY', label: '相手ヨコライバーを次ターン復帰不可', argHint: '枚数 (例: 1)' },
     { id: 'STAND_SELF', label: '自身をタテにする', argHint: '引数不要' },
     { id: 'STAND_ALLY', label: '味方ライバーをタテにする', argHint: '枚数 (例: 1)' },
+    { id: 'ALL_COLORS_SELF', label: 'ターン中自身に全7色を付与', argHint: '引数不要' },
     { id: 'SEND_ENEMY_TO_LOG', label: '相手ライバーをログ送り', argHint: '上限パワー (例: 6000 / 0で無制限)' },
     { id: 'BOUNCE_ENEMY', label: '相手ライバーを手札に戻す', argHint: '枚数 (例: 1)' },
     { id: 'SALVAGE_LOG', label: 'ログから手札に回収', argHint: '枚数 (例: 1)' },
     { id: 'PEEK_TOP', label: '山札の上を見て1枚手札へ', argHint: '見る枚数 (例: 3)' },
     { id: 'PEEK_COLOR', label: '相手の裏向きカラーを確認', argHint: '枚数 (例: 1)' },
+    { id: 'REVEAL_OPP_COLOR', label: '相手の裏向きカラーを表にする', argHint: '枚数 (例: 1)' },
     { id: 'FLIP_COLOR_DOWN', label: '自分の表カラーを裏に戻す', argHint: '枚数 (例: 1)' },
-    { id: 'DEPLOY_FROM_LOG', label: 'ログからライバーを登場', argHint: '上限Lv (例: 1)' },
-    { id: 'SEARCH_TAG', label: '山札から指定タグをサーチ', argHint: 'タグ名 (例: #配信)' },
+    { id: 'DEPLOY_FROM_LOG', label: 'ログからライバーを登場', argHint: '上限Lv (例: 3)' },
+    { id: 'SEARCH_TAG', label: '山札から指定タグをサーチ', argHint: 'タグ名 (例: #弾丸)' },
     { id: 'MILL_SELF', label: '自分の山札をログ送り', argHint: '枚数 (例: 2)' },
     { id: 'DISCARD_HAND', label: '自分の手札をログ送り', argHint: '枚数 (例: 1)' }
   ];
@@ -146,6 +154,7 @@
     'power',
     'tags',
     'limit',
+    'restriction',
     'rarity',
     'effectText',
     'effectCode',
