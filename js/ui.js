@@ -1846,6 +1846,99 @@
       }
       e.target.value = '';
     });
+
+    // デッキコード発行＆コピー
+    const copyTextSafe = async (text) => {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch (e) {}
+      }
+      const input = document.getElementById('deck-code-input');
+      input.value = text;
+      input.select();
+      try {
+        document.execCommand('copy');
+        return true;
+      } catch (e) {
+        return false;
+      }
+    };
+
+    document.getElementById('btn-deck-code-copy').addEventListener('click', async () => {
+      if (!app.editingDeck) return;
+      app.editingDeck.name = document.getElementById('deck-name-input').value.trim() || app.editingDeck.name || '共有デッキ';
+      app.editingDeck.channelId = document.getElementById('deck-channel-select').value || app.editingDeck.channelId;
+      const code = N.encodeDeckCode(app.editingDeck);
+      document.getElementById('deck-code-input').value = code;
+      const copied = await copyTextSafe(code);
+      toast(copied ? 'デッキコードをコピーしました！LINEやメモに貼って共有できます。' : 'デッキコードを表示しました。欄からコピーしてください。', 'success');
+    });
+
+    document.getElementById('btn-deck-url-copy').addEventListener('click', async () => {
+      if (!app.editingDeck) return;
+      app.editingDeck.name = document.getElementById('deck-name-input').value.trim() || app.editingDeck.name || '共有デッキ';
+      app.editingDeck.channelId = document.getElementById('deck-channel-select').value || app.editingDeck.channelId;
+      const code = N.encodeDeckCode(app.editingDeck);
+      const baseUrl = window.location.href.split('#')[0];
+      const shareUrl = `${baseUrl}#deck=${encodeURIComponent(code)}`;
+      document.getElementById('deck-code-input').value = shareUrl;
+      const copied = await copyTextSafe(shareUrl);
+      toast(copied ? '共有URLをコピーしました！相手が開くだけでデッキを読み込めます。' : '共有URLを表示しました。欄からコピーしてください。', 'success');
+    });
+
+    document.getElementById('btn-deck-code-import').addEventListener('click', () => {
+      const raw = document.getElementById('deck-code-input').value;
+      importDeckFromCodeString(raw);
+    });
+  }
+
+  function importDeckFromCodeString(raw) {
+    const res = N.decodeDeckCode(raw);
+    if (!res.ok) {
+      toast(res.error, 'error');
+      return false;
+    }
+    const deck = res.deck;
+    // カラーカードが自分のカードプールにある7色と一致するよう自動補完（標準COL-R等しかない場合も安全）
+    const poolColors = N.COLOR_ORDER.map((col) => {
+      const existing = (deck.colorIds || []).find((cid) => app.cardMap.has(cid) && app.cardMap.get(cid).colors.includes(col));
+      if (existing) return existing;
+      const fromPool = app.cards.find((c) => c.type === 'COLOR' && c.colors.includes(col));
+      return fromPool ? fromPool.id : `COL-${col}`;
+    });
+    deck.colorIds = poolColors;
+
+    N.Storage.upsertDeck(deck);
+    app.currentDeckId = deck.id;
+    reloadData();
+
+    const missing = deck.cards.filter((cid) => !app.cardMap.has(cid)).length;
+    if (missing > 0) {
+      toast(`デッキ「${deck.name}」を取り込みました（未登録カードが${missing}枚あります。先にカードプールを読み込むと表示されます）`, 'info');
+    } else {
+      toast(`デッキ「${deck.name}」（${deck.cards.length}枚）を読み込みました！`, 'success');
+    }
+    return true;
+  }
+
+  // URLハッシュ（#deck=NJ7D1-...）からの自動デッキ読込
+  function checkDeckHashOnLoad() {
+    const hash = window.location.hash || '';
+    if (!hash.includes('deck=')) return;
+    const res = N.decodeDeckCode(hash);
+    if (!res.ok) return;
+    if (confirm(`共有されたデッキ「${res.deck.name}」（${res.deck.cards.length}枚）を読み込みますか？`)) {
+      importDeckFromCodeString(hash);
+      // デッキ構築タブへ切り替え
+      document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === 'deck'));
+      document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-deck'));
+    }
+    // 処理後にURLのハッシュを消してリロード時の重複読込を防止
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
   }
 
   // ===== ガイド画面の自動効果表 =====
@@ -1944,6 +2037,7 @@
     }
     updateSetupVisibility();
     reloadData();
+    checkDeckHashOnLoad();
 
     // 端末内IndexedDBに保存済みのローカル画像を復元
     const restored = await N.ImageStore.loadAllIntoMemory();

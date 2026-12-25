@@ -575,6 +575,104 @@
     }
   };
 
+  // ===== デッキコード（NJ7D1-...）エンコード／デコード =====
+  const DECK_CODE_PREFIX = 'NJ7D1-';
+
+  function utf8ToBase64Url(str) {
+    const bytes = new TextEncoder().encode(str);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function base64UrlToUtf8(b64url) {
+    const padLen = (4 - (b64url.length % 4)) % 4;
+    const b64 = b64url.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat(padLen);
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
+  // デッキオブジェクトを短いデッキコード文字列へ変換（画像・テキスト等は含まない安全形式）
+  N.encodeDeckCode = function (deck) {
+    if (!deck) return '';
+    const counts = new Map();
+    (deck.cards || []).forEach((cid) => {
+      const id = String(cid || '').trim();
+      if (id) counts.set(id, (counts.get(id) || 0) + 1);
+    });
+    const cardPart = Array.from(counts.entries())
+      .map(([id, cnt]) => (cnt > 1 ? `${id}*${cnt}` : id))
+      .join(',');
+    const nameSafe = String(deck.name || '共有デッキ').replace(/\|/g, ' ').trim();
+    const ch = String(deck.channelId || '').trim();
+    const cols = (deck.colorIds || []).join(',');
+    const raw = `${nameSafe}|${ch}|${cardPart}|${cols}`;
+    return DECK_CODE_PREFIX + utf8ToBase64Url(raw);
+  };
+
+  // デッキコード（または #deck=... を含む共有URL）をデッキオブジェクトへ復元
+  N.decodeDeckCode = function (input) {
+    let text = String(input || '').trim();
+    if (!text) return { ok: false, error: 'デッキコードを入力してください。' };
+
+    // 共有URLがそのまま貼られた場合はコード部分を抽出
+    const hashMatch = text.match(/[#?&]deck=([A-Za-z0-9_-]+)/);
+    if (hashMatch) {
+      text = decodeURIComponent(hashMatch[1]);
+    }
+    if (!text.startsWith(DECK_CODE_PREFIX)) {
+      return { ok: false, error: 'デッキコードの形式が正しくありません（NJ7D1- で始まるコードを入力してください）。' };
+    }
+
+    try {
+      const body = text.slice(DECK_CODE_PREFIX.length).replace(/\s+/g, '');
+      const raw = base64UrlToUtf8(body);
+      const parts = raw.split('|');
+      if (parts.length < 3) {
+        return { ok: false, error: 'デッキコードのデータが破損しています。' };
+      }
+      const name = parts[0] || '共有デッキ';
+      const channelId = parts[1] || '';
+      const cardPart = parts[2] || '';
+      const colorPart = parts[3] || '';
+
+      const cards = [];
+      if (cardPart) {
+        cardPart.split(',').forEach((token) => {
+          const t = token.trim();
+          if (!t) return;
+          const starIdx = t.lastIndexOf('*');
+          if (starIdx > 0) {
+            const id = t.slice(0, starIdx).trim();
+            const cnt = Math.min(20, Math.max(1, parseInt(t.slice(starIdx + 1), 10) || 1));
+            for (let i = 0; i < cnt; i++) cards.push(id);
+          } else {
+            cards.push(t);
+          }
+        });
+      }
+
+      const colorIds = colorPart
+        ? colorPart.split(',').map((s) => s.trim()).filter(Boolean)
+        : N.COLOR_ORDER.map((col) => `COL-${col}`);
+
+      return {
+        ok: true,
+        deck: {
+          id: `deck-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          name,
+          channelId,
+          colorIds,
+          cards
+        }
+      };
+    } catch (e) {
+      return { ok: false, error: 'デッキコードの復元に失敗しました。途中で切れていないか確認してください。' };
+    }
+  };
+
   // デッキの公式ルール検証
   N.validateDeck = function (deck, cardMap) {
     const errors = [];

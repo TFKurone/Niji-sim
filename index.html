@@ -212,6 +212,20 @@
             <button id="btn-deck-save" class="btn btn-primary">💾 デッキを保存</button>
             <button id="btn-deck-clear" class="btn btn-ghost">クリア</button>
           </div>
+
+          <!-- デッキコード共有・読込 -->
+          <div class="import-box" style="margin-top:12px;margin-bottom:0;">
+            <h3>🔗 デッキコードで共有・読み込み</h3>
+            <p class="help-xs">カード番号と枚数だけのコードを発行し、PC・スマホ間や友達へ簡単にデッキを渡せます。</p>
+            <div class="btn-row wrap" style="margin-bottom:8px;">
+              <button id="btn-deck-code-copy" class="btn btn-xs btn-secondary">📋 デッキコード発行＆コピー</button>
+              <button id="btn-deck-url-copy" class="btn btn-xs btn-accent">🔗 共有URLをコピー</button>
+            </div>
+            <div class="inline-form">
+              <input type="text" id="deck-code-input" placeholder="NJ7D1-... または共有URLを貼り付け">
+              <button id="btn-deck-code-import" class="btn btn-xs btn-primary">📥 読込</button>
+            </div>
+          </div>
         </div>
 
         <!-- 右：カード検索＆カタログ -->
