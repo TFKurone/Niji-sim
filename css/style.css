@@ -2012,6 +2012,64 @@ textarea:focus {
   }
 }
 
+/* ===== ドラッグ＆ドロップ用ゴースト＆ドロップゾーン ===== */
+.tcg-card.draggable-card {
+  cursor: grab;
+  touch-action: pan-x;
+}
+
+.tcg-card img {
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+.tcg-card.draggable-card:active {
+  cursor: grabbing;
+}
+
+.tcg-card.dragging-source {
+  opacity: 0.32;
+  transform: scale(0.95);
+}
+
+.drag-ghost {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(1.06) rotate(-2deg);
+  box-shadow: 0 18px 36px rgba(15, 23, 42, 0.32);
+  opacity: 0.96;
+  transition: none !important;
+}
+
+.drop-zone-active {
+  outline: 2.5px dashed var(--primary) !important;
+  outline-offset: 2px;
+  background: rgba(99, 102, 241, 0.1) !important;
+  position: relative;
+}
+
+.drop-zone-hover {
+  outline: 3px solid var(--accent) !important;
+  background: rgba(236, 72, 153, 0.16) !important;
+  transform: scale(1.02);
+}
+
+.color-slot.drop-zone-hover,
+.tcg-card.drop-zone-hover {
+  box-shadow: 0 0 0 4px rgba(236, 72, 153, 0.55) !important;
+  border-color: var(--accent) !important;
+}
+
+.detail-modal-actions {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* トースト */
 .toast-container {
   position: fixed;

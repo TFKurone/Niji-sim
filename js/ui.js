@@ -245,7 +245,7 @@
     });
   }
 
-  // ===== カード詳細モーダル =====
+  // ===== カード詳細モーダル（対戦中のクイック行動ボタンにも対応） =====
   function showCardDetail(card, instanceInfo) {
     const body = document.getElementById('modal-card-detail-body');
     const imgUrl = N.resolveImageUrl(card);
@@ -260,6 +260,14 @@
     const powerText = instanceInfo
       ? `${instanceInfo.effectivePower} (素: ${card.power}${instanceInfo.tempPower ? ` / 一時: ${instanceInfo.tempPower >= 0 ? '+' : ''}${instanceInfo.tempPower}` : ''})`
       : card.power;
+
+    const actions = (instanceInfo && instanceInfo.actions) || [];
+    const actionsHtml =
+      actions.length > 0
+        ? `<div class="detail-modal-actions">${actions
+            .map((a, idx) => `<button type="button" class="btn ${a.cls || 'btn-primary'}" data-detail-act="${idx}">${esc(a.label)}</button>`)
+            .join('')}</div>`
+        : '';
 
     body.innerHTML = `
       <div class="detail-layout">
@@ -285,9 +293,19 @@
             ${esc(card.effectText || '（効果テキストなし）')}
           </div>
           ${card.effectCode ? `<div style="font-size:0.74rem;color:#64748b;word-break:break-all;">自動効果コード: <code>${esc(card.effectCode)}</code></div>` : ''}
+          ${actionsHtml}
         </div>
       </div>
     `;
+
+    body.querySelectorAll('[data-detail-act]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const act = actions[parseInt(btn.dataset.detailAct, 10)];
+        document.getElementById('modal-card-detail').style.display = 'none';
+        if (act && typeof act.onClick === 'function') act.onClick();
+      });
+    });
+
     document.getElementById('modal-card-detail').style.display = 'flex';
   }
 
@@ -752,13 +770,15 @@
                 state.phase === 'MAIN' &&
                 !inst.activatedThisTurn &&
                 N.EffectEngine.getEffectsForTiming(inst.card, 'ACTIVATE_MAIN').length > 0;
+              const canDragAction = isSelf && canAct && state.phase === 'ACTION' && !inst.rested;
               return buildCardHtml(inst, {
                 zone: 'field',
                 owner: pIdx,
                 effectivePower: effP,
                 selected: isSelected,
                 targetable: isAttackTarget,
-                showActivate: hasActivate
+                showActivate: hasActivate,
+                draggable: canDragAction
               });
             })
             .join('');
@@ -783,24 +803,26 @@
     let setHtml = '<span style="font-size:0.7rem;color:#64748b;">空き(1)</span>';
     if (p.setCard) {
       if (isSelf) {
-        setHtml = buildCardHtml(p.setCard, { zone: 'set', owner: pIdx, compact: true });
+        const canDragSetPlay = canAct && state.phase === 'MAIN';
+        setHtml = buildCardHtml(p.setCard, { zone: 'set', owner: pIdx, compact: true, draggable: canDragSetPlay });
       } else {
         setHtml = `<div class="tcg-card compact face-down-card">SET<br>裏向き</div>`;
       }
     }
 
     // 手札（自分のみ内容表示、相手は枚数のみ）
+    const canDragHand = isSelf && canAct && (state.phase === 'MAIN' || state.phase === 'SET');
     const handSectionHtml = isSelf
       ? `
         <div class="hand-zone">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-            <span class="zone-label">✋ 自分の手札 (${p.hand.length}枚) ${state.phase === 'MAIN' && canAct ? '— クリックでプレイ' : state.phase === 'SET' && canAct ? '— クリックでセットエリアへ' : ''}</span>
+            <span class="zone-label">✋ 自分の手札 (${p.hand.length}枚) — タップで効果確認${state.phase === 'MAIN' && canAct ? ' / 場へドラッグでプレイ' : state.phase === 'SET' && canAct ? ' / セットエリアへドラッグで配置' : ''}</span>
           </div>
           <div class="hand-cards-row">
             ${
               p.hand.length === 0
                 ? '<div class="field-empty-hint">手札がありません</div>'
-                : p.hand.map((inst) => buildCardHtml(inst, { zone: 'hand', owner: pIdx })).join('')
+                : p.hand.map((inst) => buildCardHtml(inst, { zone: 'hand', owner: pIdx, draggable: canDragHand })).join('')
             }
           </div>
         </div>
@@ -838,11 +860,11 @@
     const boardMainHtml = `
       <div class="board-main-row">
         <div class="side-slots">
-          <div class="mini-zone"><div class="mini-zone-title">チャンネル</div>${channelHtml}</div>
-          <div class="mini-zone"><div class="mini-zone-title">ステージ</div>${stageHtml}</div>
-          <div class="mini-zone"><div class="mini-zone-title">セット</div>${setHtml}</div>
+          <div class="mini-zone" data-drop-zone="channel" data-owner="${pIdx}"><div class="mini-zone-title">チャンネル</div>${channelHtml}</div>
+          <div class="mini-zone" data-drop-zone="stage" data-owner="${pIdx}"><div class="mini-zone-title">ステージ</div>${stageHtml}</div>
+          <div class="mini-zone" data-drop-zone="set" data-owner="${pIdx}"><div class="mini-zone-title">セット</div>${setHtml}</div>
         </div>
-        <div class="field-slots">${fieldHtml}</div>
+        <div class="field-slots" data-drop-zone="field" data-owner="${pIdx}">${fieldHtml}</div>
       </div>
     `;
 
@@ -875,6 +897,7 @@
     if (inst.rested) classes.push('rested');
     if (opts.selected) classes.push('selected');
     if (opts.targetable) classes.push('targetable');
+    if (opts.draggable) classes.push('draggable-card');
 
     const dots = (card.colors || [])
       .map((c) => `<span class="color-dot" style="background:${N.COLORS[c]?.hex || '#fff'}" title="${N.COLORS[c]?.name || c}"></span>`)
@@ -948,45 +971,18 @@
       });
     });
 
-    // カード本体クリック
+    // カード本体：クリック＝効果確認（詳細モーダル表示）／ドラッグ＆ドロップ＝プレイ・セット・攻撃・カラーコール
     container.querySelectorAll('.tcg-card[data-card-uid]').forEach((el) => {
-      el.addEventListener('click', () => {
-        const uid = el.dataset.cardUid;
-        const zone = el.dataset.zone;
-        const owner = parseInt(el.dataset.owner, 10);
+      const uid = el.dataset.cardUid;
+      const zone = el.dataset.zone;
+      const owner = parseInt(el.dataset.owner, 10);
+
+      const openCardDetailWithActions = () => {
         const inst = findInstanceAnywhere(state, owner, uid);
         if (!inst) return;
 
-        // 自分の手札またはセットエリア（メインフェイズにプレイ / セットフェイズにセット）
-        if (isSelf && canAct && state.phase === 'MAIN' && (zone === 'hand' || zone === 'set')) {
-          initiatePlayCard(owner, inst, zone);
-          return;
-        }
-
-        if (isSelf && canAct && state.phase === 'SET' && zone === 'hand') {
-          const res = app.engine.setCardFromHand(owner, uid);
-          if (!res.ok) toast(res.error, 'error');
-          else syncOnlineIfNeeded();
-          return;
-        }
-
-        // アクションフェイズ：自分のタテライバー選択
-        if (isSelf && canAct && state.phase === 'ACTION' && zone === 'field') {
-          if (inst.rested) {
-            toast('ヨコ向きのライバーは行動できません。', 'error');
-            return;
-          }
-          app.selectedAttackerUid = app.selectedAttackerUid === uid ? null : uid;
-          renderGame(state);
-          return;
-        }
-
-        // アクションフェイズ：相手のヨコライバーへアタック
-        if (!isSelf && canAct && state.phase === 'ACTION' && zone === 'field' && app.selectedAttackerUid) {
-          if (!inst.rested) {
-            toast('アタックできるのは相手の「ヨコ」向きライバーのみです。', 'error');
-            return;
-          }
+        // もしアクションフェイズで行動元選択中かつ相手ヨコライバーをクリックした場合は即アタック確認（補助）
+        if (!isSelf && canAct && state.phase === 'ACTION' && zone === 'field' && app.selectedAttackerUid && inst.rested) {
           const attackerUid = app.selectedAttackerUid;
           app.selectedAttackerUid = null;
           const res = app.engine.attackLiver(state.activePlayer, attackerUid, uid);
@@ -995,11 +991,212 @@
           return;
         }
 
-        // それ以外はカード詳細表示
+        // クリック時は常に効果・詳細を表示し、状況に応じたクイック行動ボタンもモーダル内に表示
+        const quickActions = [];
+        if (isSelf && canAct && state.phase === 'MAIN' && (zone === 'hand' || zone === 'set')) {
+          quickActions.push({
+            label: `▶ このカードをプレイ (Lv${inst.card.lv})`,
+            cls: 'btn-primary',
+            onClick: () => initiatePlayCard(owner, inst, zone)
+          });
+        }
+        if (isSelf && canAct && state.phase === 'SET' && zone === 'hand') {
+          quickActions.push({
+            label: '🃏 セットエリアに裏向きで置く',
+            cls: 'btn-accent',
+            onClick: () => {
+              const res = app.engine.setCardFromHand(owner, uid);
+              if (!res.ok) toast(res.error, 'error');
+              else syncOnlineIfNeeded();
+            }
+          });
+        }
+        if (isSelf && canAct && state.phase === 'MAIN' && (zone === 'field' || zone === 'stage' || zone === 'channel')) {
+          const hasAct = !inst.activatedThisTurn && N.EffectEngine.getEffectsForTiming(inst.card, 'ACTIVATE_MAIN').length > 0;
+          if (hasAct) {
+            quickActions.push({
+              label: '⚡ 起動メインを発動',
+              cls: 'btn-secondary',
+              onClick: () => {
+                const res = app.engine.activateMainEffect(owner, uid);
+                if (!res.ok) toast(res.error, 'error');
+                else syncOnlineIfNeeded();
+              }
+            });
+          }
+        }
+        if (isSelf && canAct && state.phase === 'ACTION' && zone === 'field' && !inst.rested) {
+          quickActions.push({
+            label: '⚔ アタック / カラーコール対象を選ぶ',
+            cls: 'btn-primary',
+            onClick: () => {
+              app.selectedAttackerUid = uid;
+              renderGame(state);
+            }
+          });
+        }
+
         showCardDetail(inst.card, {
           effectivePower: app.engine.getEffectivePower(owner, inst),
-          tempPower: inst.tempPower
+          tempPower: inst.tempPower,
+          actions: quickActions
         });
+      };
+
+      const isDraggable = el.classList.contains('draggable-card');
+      if (!isDraggable) {
+        el.addEventListener('click', openCardDetailWithActions);
+        return;
+      }
+
+      // Pointer Events による PCマウス＆スマホタッチ両対応 ドラッグ＆ドロップ
+      el.addEventListener('pointerdown', (downEvent) => {
+        if (downEvent.button !== undefined && downEvent.button !== 0) return;
+        if (downEvent.target.closest('button')) return;
+
+        const inst = findInstanceAnywhere(state, owner, uid);
+        if (!inst) return;
+
+        const startX = downEvent.clientX;
+        const startY = downEvent.clientY;
+        let isDragging = false;
+        let ghostEl = null;
+        let activeZones = [];
+        let lastHoverEl = null;
+
+        // このカードの有効なドロップ先一覧を取得
+        const getValidDropTargets = () => {
+          const targets = [];
+          if (state.phase === 'MAIN' && (zone === 'hand' || zone === 'set')) {
+            if (inst.card.type === 'STAGE') {
+              const stZone = document.querySelector(`.self-board [data-drop-zone="stage"]`);
+              const fldZone = document.querySelector(`.self-board [data-drop-zone="field"]`);
+              if (stZone) targets.push({ el: stZone, action: 'PLAY' });
+              if (fldZone) targets.push({ el: fldZone, action: 'PLAY' });
+            } else {
+              const fldZone = document.querySelector(`.self-board [data-drop-zone="field"]`);
+              const ctrBar = document.getElementById('center-control-bar');
+              if (fldZone) targets.push({ el: fldZone, action: 'PLAY' });
+              if (ctrBar && inst.card.type === 'EVENT') targets.push({ el: ctrBar, action: 'PLAY' });
+            }
+          } else if (state.phase === 'SET' && zone === 'hand') {
+            const setZone = document.querySelector(`.self-board [data-drop-zone="set"]`);
+            const fldZone = document.querySelector(`.self-board [data-drop-zone="field"]`);
+            if (setZone) targets.push({ el: setZone, action: 'SET' });
+            if (fldZone) targets.push({ el: fldZone, action: 'SET' });
+          } else if (state.phase === 'ACTION' && zone === 'field' && !inst.rested) {
+            document.querySelectorAll('.opponent-board .color-slot[data-color-slot]').forEach((slotEl) => {
+              targets.push({ el: slotEl, action: 'COLOR_CALL', slotUid: slotEl.dataset.colorSlot });
+            });
+            document.querySelectorAll('.opponent-board .tcg-card.rested[data-zone="field"]').forEach((enemyEl) => {
+              targets.push({ el: enemyEl, action: 'ATTACK', targetUid: enemyEl.dataset.cardUid });
+            });
+          }
+          return targets;
+        };
+
+        const cleanup = () => {
+          document.removeEventListener('pointermove', onMove);
+          document.removeEventListener('pointerup', onUp);
+          document.removeEventListener('pointercancel', onCancel);
+          el.classList.remove('dragging-source');
+          if (ghostEl) {
+            ghostEl.remove();
+            ghostEl = null;
+          }
+          activeZones.forEach((z) => z.el.classList.remove('drop-zone-active', 'drop-zone-hover'));
+          activeZones = [];
+          lastHoverEl = null;
+        };
+
+        const findHoveredTarget = (clientX, clientY) => {
+          for (const z of activeZones) {
+            const rect = z.el.getBoundingClientRect();
+            if (clientX >= rect.left - 8 && clientX <= rect.right + 8 && clientY >= rect.top - 8 && clientY <= rect.bottom + 8) {
+              return z;
+            }
+          }
+          return null;
+        };
+
+        const onMove = (moveEvent) => {
+          const dx = moveEvent.clientX - startX;
+          const dy = moveEvent.clientY - startY;
+          const dist = Math.hypot(dx, dy);
+
+          if (!isDragging) {
+            // 手札の横スクロールを優先（タッチで水平方向に大きく動いた場合はドラッグをキャンセル）
+            if (zone === 'hand' && moveEvent.pointerType === 'touch' && Math.abs(dx) > 16 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+              cleanup();
+              return;
+            }
+            if (dist < 10) return;
+
+            isDragging = true;
+            el.classList.add('dragging-source');
+            ghostEl = el.cloneNode(true);
+            ghostEl.classList.remove('dragging-source', 'rested');
+            ghostEl.classList.add('drag-ghost');
+            document.body.appendChild(ghostEl);
+
+            activeZones = getValidDropTargets();
+            activeZones.forEach((z) => z.el.classList.add('drop-zone-active'));
+          }
+
+          if (isDragging) {
+            moveEvent.preventDefault();
+            ghostEl.style.left = `${moveEvent.clientX}px`;
+            ghostEl.style.top = `${moveEvent.clientY}px`;
+
+            const hovered = findHoveredTarget(moveEvent.clientX, moveEvent.clientY);
+            if (lastHoverEl && (!hovered || hovered.el !== lastHoverEl)) {
+              lastHoverEl.classList.remove('drop-zone-hover');
+              lastHoverEl = null;
+            }
+            if (hovered && hovered.el !== lastHoverEl) {
+              hovered.el.classList.add('drop-zone-hover');
+              lastHoverEl = hovered.el;
+            }
+          }
+        };
+
+        const onUp = (upEvent) => {
+          const wasDragging = isDragging;
+          const dropped = wasDragging ? findHoveredTarget(upEvent.clientX, upEvent.clientY) : null;
+          cleanup();
+
+          if (!wasDragging) {
+            // ドラッグせず短押しクリック → カード効果・詳細を確認！
+            openCardDetailWithActions();
+            return;
+          }
+
+          if (!dropped) return;
+
+          if (dropped.action === 'PLAY') {
+            initiatePlayCard(owner, inst, zone);
+          } else if (dropped.action === 'SET') {
+            const res = app.engine.setCardFromHand(owner, uid);
+            if (!res.ok) toast(res.error, 'error');
+            else syncOnlineIfNeeded();
+          } else if (dropped.action === 'COLOR_CALL') {
+            app.selectedAttackerUid = null;
+            const res = app.engine.colorCall(state.activePlayer, uid, dropped.slotUid);
+            if (!res.ok) toast(res.error, 'error');
+            else syncOnlineIfNeeded();
+          } else if (dropped.action === 'ATTACK') {
+            app.selectedAttackerUid = null;
+            const res = app.engine.attackLiver(state.activePlayer, uid, dropped.targetUid);
+            if (!res.ok) toast(res.error, 'error');
+            else syncOnlineIfNeeded();
+          }
+        };
+
+        const onCancel = () => cleanup();
+
+        document.addEventListener('pointermove', onMove, { passive: false });
+        document.addEventListener('pointerup', onUp);
+        document.addEventListener('pointercancel', onCancel);
       });
     });
 
@@ -1136,7 +1333,7 @@
     }
 
     if (state.phase === 'MAIN') {
-      hintEl.textContent = '🎴 メインフェイズ：手札またはセットエリアのカードをクリックしてプレイできます。';
+      hintEl.textContent = '🎴 メインフェイズ：カードをクリックで効果確認 ／ 場へドラッグ＆ドロップでプレイできます。';
       const nextBtn = document.createElement('button');
       nextBtn.className = 'btn btn-primary';
       nextBtn.textContent = state.turn === 1 ? '次へ（先攻1Tはセットフェイズへ）▶' : '⚔ アクションフェイズへ ▶';
@@ -1160,7 +1357,7 @@
         });
         btnsEl.appendChild(cancelBtn);
       } else {
-        hintEl.textContent = '⚔ アクションフェイズ：自分のタテ向きライバーをクリックして「カラーコール」または「アタック」を行えます。';
+        hintEl.textContent = '⚔ アクションフェイズ：クリックで効果確認 ／ 自分のタテライバーを相手カラーやヨコライバーへドラッグして行動！';
       }
       const nextBtn = document.createElement('button');
       nextBtn.className = 'btn btn-primary';
@@ -1172,7 +1369,7 @@
       });
       btnsEl.appendChild(nextBtn);
     } else if (state.phase === 'SET') {
-      hintEl.textContent = '🃏 セットフェイズ：手札から1枚クリックして裏向きでセットできます（置かずに終了も可）。';
+      hintEl.textContent = '🃏 セットフェイズ：クリックで効果確認 ／ 手札をセットエリアへドラッグで裏向き配置（置かずに終了も可）。';
       const endBtn = document.createElement('button');
       endBtn.className = 'btn btn-accent';
       endBtn.textContent = '🌙 セットせずターン終了 ▶';
