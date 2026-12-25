@@ -454,9 +454,9 @@
     getCards() {
       try {
         const raw = localStorage.getItem(KEYS.CARDS);
-        if (raw) {
+        if (raw !== null) {
           const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) {
+          if (Array.isArray(parsed)) {
             return parsed.map(N.normalizeCard);
           }
         }
@@ -466,18 +466,38 @@
       return N.SAMPLE_CARDS.map(N.normalizeCard);
     },
 
-    saveCards(cards) {
+    saveCards(cards, autoFillColors = true) {
       const normalized = cards.map(N.normalizeCard);
-      // 7色のデフォルトカラーカードが無い場合は自動補完
-      N.COLOR_ORDER.forEach((col) => {
-        const hasColor = normalized.some((c) => c.type === 'COLOR' && c.colors.includes(col));
-        if (!hasColor) {
-          const sampleColor = N.SAMPLE_CARDS.find((c) => c.id === `COL-${col}`);
-          if (sampleColor) normalized.unshift(N.normalizeCard(sampleColor));
-        }
-      });
+      // カードが存在し、かつカラーカード7色が不足している場合のみ補完
+      if (autoFillColors && normalized.length > 0) {
+        N.COLOR_ORDER.forEach((col) => {
+          const hasColor = normalized.some((c) => c.type === 'COLOR' && c.colors.includes(col));
+          if (!hasColor) {
+            const sampleColor = N.SAMPLE_CARDS.find((c) => c.id === `COL-${col}`);
+            if (sampleColor) normalized.unshift(N.normalizeCard(sampleColor));
+          }
+        });
+      }
       localStorage.setItem(KEYS.CARDS, JSON.stringify(normalized));
       return normalized;
+    },
+
+    // テスト用サンプルカード＆サンプルデッキを一括削除（自分のカード・デッキは残す）
+    clearSampleData() {
+      const sampleCardIds = new Set(N.SAMPLE_CARDS.map((c) => c.id));
+      const sampleDeckIds = new Set(N.SAMPLE_DECKS.map((d) => d.id));
+
+      const beforeCards = this.getCards();
+      const keptCards = beforeCards.filter((c) => !sampleCardIds.has(c.id));
+      const removedCards = beforeCards.length - keptCards.length;
+      this.saveCards(keptCards, false);
+
+      const beforeDecks = this.getDecks();
+      const keptDecks = beforeDecks.filter((d) => !sampleDeckIds.has(d.id));
+      const removedDecks = beforeDecks.length - keptDecks.length;
+      this.saveDecks(keptDecks);
+
+      return { removedCards, removedDecks, remainingCards: keptCards.length, remainingDecks: keptDecks.length };
     },
 
     upsertCards(newCards, mode) {
@@ -511,9 +531,9 @@
     getDecks() {
       try {
         const raw = localStorage.getItem(KEYS.DECKS);
-        if (raw) {
+        if (raw !== null) {
           const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+          if (Array.isArray(parsed)) return parsed;
         }
       } catch (e) {
         console.warn('デッキ読み込み失敗:', e);

@@ -373,12 +373,15 @@
 
   // ===== 対戦セットアップ＆モード制御 =====
   function renderDeckSelectors() {
-    const optsHtml = app.decks
-      .map((d) => {
-        const val = N.validateDeck(d, app.cardMap);
-        return `<option value="${esc(d.id)}">${esc(d.name)} (${(d.cards || []).length}枚${val.valid ? '' : ' ⚠'})</option>`;
-      })
-      .join('');
+    const optsHtml =
+      app.decks.length === 0
+        ? '<option value="">（デッキなし — デッキ構築タブで作成）</option>'
+        : app.decks
+            .map((d) => {
+              const val = N.validateDeck(d, app.cardMap);
+              return `<option value="${esc(d.id)}">${esc(d.name)} (${(d.cards || []).length}枚${val.valid ? '' : ' ⚠'})</option>`;
+            })
+            .join('');
 
     const sel0 = document.getElementById('play-deck-p0');
     const sel1 = document.getElementById('play-deck-p1');
@@ -1293,7 +1296,10 @@
 
   function renderDeckBuilder() {
     const deckSel = document.getElementById('deck-select');
-    deckSel.innerHTML = app.decks.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');
+    deckSel.innerHTML =
+      app.decks.length === 0
+        ? '<option value="">（保存済みデッキなし — 下で作成して保存）</option>'
+        : app.decks.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');
     if (app.editingDeck && app.decks.some((d) => d.id === app.editingDeck.id)) {
       deckSel.value = app.editingDeck.id;
     }
@@ -1740,6 +1746,16 @@
       toast('端末内の保存画像をすべて削除しました。');
     });
 
+    // テスト用サンプルカード・サンプルデッキを一括削除
+    document.getElementById('btn-clear-sample-data').addEventListener('click', () => {
+      if (!confirm('初期登録されているテスト用のサンプルカード・サンプルデッキをすべて削除しますか？（自分で取り込んだカードや自作デッキは残ります）')) return;
+      const res = N.Storage.clearSampleData();
+      app.currentDeckId = null;
+      reloadData();
+      feedback.textContent = `🗑 テスト用データを削除しました（カード ${res.removedCards}枚・デッキ ${res.removedDecks}件を削除）。`;
+      toast(`テスト用データを削除しました（カード${res.removedCards}枚 / デッキ${res.removedDecks}件）`, 'success');
+    });
+
     // サンプルリセット
     document.getElementById('btn-reset-sample').addEventListener('click', () => {
       if (!confirm('カードプールとデッキを初期サンプル状態に戻しますか？')) return;
@@ -1798,8 +1814,8 @@
     });
 
     document.getElementById('btn-deck-delete').addEventListener('click', () => {
-      if (app.decks.length <= 1) {
-        toast('最低1つのデッキが必要です。', 'error');
+      if (app.decks.length === 0 || !app.editingDeck) {
+        toast('削除できるデッキがありません。', 'error');
         return;
       }
       if (!confirm(`デッキ「${app.editingDeck?.name}」を削除しますか？`)) return;
