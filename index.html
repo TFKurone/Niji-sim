@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="manifest" href="manifest.json">
+  <title>にじなな シミュレーター (NIJISANJI 7 Colors Card Game)</title>
+  <link rel="stylesheet" href="css/style.css">
+  <!-- PeerJS (オンライン2人対戦用・オフライン時でもアプリ本体は動作します) -->
+  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js" defer></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <span class="rainbow-bar" aria-hidden="true"></span>
+      <h1>🌈 にじなな シミュレーター</h1>
+      <span class="badge-sub">7 Colors TCG</span>
+    </div>
+    <nav class="main-nav" role="tablist">
+      <button class="nav-btn active" data-tab="play" role="tab">⚔ 対戦</button>
+      <button class="nav-btn" data-tab="deck" role="tab">🃏 デッキ構築</button>
+      <button class="nav-btn" data-tab="cards" role="tab">📊 カード管理</button>
+      <button class="nav-btn" data-tab="guide" role="tab">📖 ルール・記法</button>
+    </nav>
+  </header>
+
+  <main class="app-main">
+    <!-- ==================== 対戦タブ ==================== -->
+    <section id="tab-play" class="tab-panel active">
+      <!-- セットアップバー -->
+      <div id="play-setup-bar" class="panel setup-bar">
+        <div class="setup-row">
+          <div class="field-group">
+            <label for="play-mode">モード</label>
+            <select id="play-mode">
+              <option value="solo">一人回し（ソリティア）</option>
+              <option value="cpu" selected>CPU対戦</option>
+              <option value="local">ローカル2人対戦</option>
+              <option value="online">オンライン2人対戦（ルームコード）</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="play-deck-p0">自分(P1)のデッキ</label>
+            <select id="play-deck-p0"></select>
+          </div>
+          <div class="field-group" id="play-deck-p1-wrap">
+            <label for="play-deck-p1">相手(P2/CPU)のデッキ</label>
+            <select id="play-deck-p1"></select>
+          </div>
+          <div class="field-group" id="play-cpu-level-wrap">
+            <label for="play-cpu-level">CPU強さ</label>
+            <select id="play-cpu-level">
+              <option value="lv1">Lv1 初級（練習用）</option>
+              <option value="lv2" selected>Lv2 中級（標準）</option>
+              <option value="lv3">Lv3 上級（戦略AI）</option>
+              <option value="lv4">Lv4 最強（先読み探索）</option>
+            </select>
+          </div>
+          <div class="field-group" id="play-first-wrap">
+            <label for="play-first">先攻</label>
+            <select id="play-first">
+              <option value="random">ランダム</option>
+              <option value="0">P1 先攻</option>
+              <option value="1">P2 先攻</option>
+            </select>
+          </div>
+          <div class="field-group" id="play-privacy-wrap" style="display:none;">
+            <label class="checkbox-label">
+              <input type="checkbox" id="local-privacy-toggle" checked>
+              ターン交代時に手札隠し画面を表示
+            </label>
+          </div>
+          <div class="setup-actions">
+            <button id="btn-start-game" class="btn btn-primary">▶ 対戦スタート</button>
+            <button id="btn-toggle-setup" class="btn btn-ghost" style="display:none;">▲ 設定を隠す</button>
+          </div>
+        </div>
+
+        <!-- オンライン対戦専用ロビー -->
+        <div id="online-lobby" class="online-lobby" style="display:none;">
+          <div class="online-row">
+            <div class="field-group">
+              <label for="online-name">プレイヤー名</label>
+              <input type="text" id="online-name" placeholder="自分の名前" maxlength="16">
+            </div>
+            <div class="field-group">
+              <label for="online-room-code">ルームコード</label>
+              <input type="text" id="online-room-code" placeholder="空欄で自動生成 / 参加コード" maxlength="16">
+            </div>
+            <div class="online-btns">
+              <button id="btn-online-create" class="btn btn-primary">🏠 ルーム作成 (ホスト)</button>
+              <button id="btn-online-join" class="btn btn-accent">🚪 ルーム参加 (ゲスト)</button>
+              <button id="btn-online-disconnect" class="btn btn-danger" style="display:none;">切断</button>
+            </div>
+          </div>
+          <div class="online-status-line">
+            <span id="online-status-badge" class="status-pill">未接続</span>
+            <span id="online-status-text">ルームを作成してコードを相手に伝えるか、相手のコードを入力して参加してください。</span>
+            <button id="btn-copy-room-code" class="btn btn-xs btn-ghost" style="display:none;">📋 コードコピー</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 対戦中の簡易ヘッダー -->
+      <div id="battle-compact-bar" class="battle-compact-bar" style="display:none;">
+        <div class="turn-info">
+          <span id="hud-turn-badge" class="turn-badge">T1</span>
+          <span id="hud-active-name" class="active-player-name">-</span>
+          <span id="hud-phase-badge" class="phase-badge">準備</span>
+        </div>
+        <div class="phase-steps" id="hud-phase-steps">
+          <span data-phase="START">スタート</span>
+          <span data-phase="MAIN">メイン</span>
+          <span data-phase="ACTION">アクション</span>
+          <span data-phase="SET">セット</span>
+          <span data-phase="END">エンド</span>
+        </div>
+        <div class="compact-tools">
+          <button id="btn-undo" class="btn btn-xs btn-ghost" title="1手戻す">↩ 戻す</button>
+          <button id="btn-open-manual" class="btn btn-xs btn-secondary" title="手動補助パネル">🛠 手動補助</button>
+          <button id="btn-toggle-log" class="btn btn-xs btn-ghost">📜 ログ</button>
+          <button id="btn-show-setup" class="btn btn-xs btn-ghost">⚙ 設定/再戦</button>
+        </div>
+      </div>
+
+      <!-- 対戦ボード本体 -->
+      <div id="battle-layout" class="battle-layout" style="display:none;">
+        <div class="board-area">
+          <!-- 相手エリア -->
+          <div id="zone-opponent" class="player-board opponent-board"></div>
+
+          <!-- 中央インタラクションガイド＆フェイズボタン -->
+          <div id="center-control-bar" class="center-control-bar">
+            <div id="action-hint" class="action-hint">ゲーム準備中...</div>
+            <div id="center-buttons" class="center-buttons"></div>
+          </div>
+
+          <!-- 自分エリア -->
+          <div id="zone-self" class="player-board self-board"></div>
+        </div>
+
+        <!-- サイドログ＆チャット -->
+        <aside id="battle-side-panel" class="battle-side-panel">
+          <div class="side-panel-header">
+            <h3>📜 バトルログ</h3>
+            <button id="btn-close-log" class="btn btn-xs btn-ghost mobile-only">✕</button>
+          </div>
+          <div id="battle-log-list" class="battle-log-list"></div>
+          <div id="online-chat-box" class="online-chat-box" style="display:none;">
+            <input type="text" id="online-chat-input" placeholder="対戦チャットを入力...">
+            <button id="btn-online-chat-send" class="btn btn-xs btn-primary">送信</button>
+          </div>
+        </aside>
+      </div>
+
+      <!-- 未開始プレースホルダー -->
+      <div id="play-empty-state" class="empty-state panel">
+        <h2>🌈 にじなな シミュレーターへようこそ</h2>
+        <p>上のメニューからモードとデッキを選んで「▶ 対戦スタート」を押すとすぐプレイできます。</p>
+        <div class="empty-features">
+          <div class="feature-card"><strong>4つの対戦モード</strong><span>一人回し / CPU対戦 / ローカル2人 / オンライン(ルームコード)</span></div>
+          <div class="feature-card"><strong>スプレッドシート連携</strong><span>GoogleスプレッドシートやCSVから自作カードプールを即読み込み</span></div>
+          <div class="feature-card"><strong>ハイブリッド効果処理</strong><span>自動効果エンジン＋いつでも盤面調整できる手動補助パネル</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== デッキ構築タブ ==================== -->
+    <section id="tab-deck" class="tab-panel">
+      <div class="deck-layout">
+        <!-- 左：現在のデッキ -->
+        <div class="panel deck-editor-pane">
+          <div class="pane-header">
+            <h2>🃏 デッキ編集</h2>
+            <div class="btn-row">
+              <button id="btn-deck-new" class="btn btn-xs btn-primary">＋ 新規</button>
+              <button id="btn-deck-export" class="btn btn-xs btn-ghost">⬇ JSON出力</button>
+              <label class="btn btn-xs btn-ghost file-btn">
+                ⬆ JSON読込
+                <input type="file" id="input-deck-import" accept=".json" hidden>
+              </label>
+            </div>
+          </div>
+
+          <div class="deck-selector-row">
+            <select id="deck-select"></select>
+            <button id="btn-deck-delete" class="btn btn-xs btn-danger">削除</button>
+          </div>
+
+          <div class="deck-meta-form">
+            <div class="field-group">
+              <label for="deck-name-input">デッキ名</label>
+              <input type="text" id="deck-name-input" placeholder="デッキ名を入力">
+            </div>
+            <div class="field-group">
+              <label for="deck-channel-select">チャンネルカード（クラス基準）</label>
+              <select id="deck-channel-select"></select>
+            </div>
+          </div>
+
+          <!-- バリデーション＆統計 -->
+          <div id="deck-validation-box" class="validation-box"></div>
+          <div id="deck-stats-bar" class="deck-stats-bar"></div>
+
+          <!-- デッキ内カードリスト -->
+          <div id="deck-card-list" class="deck-card-list"></div>
+
+          <div class="deck-footer-actions">
+            <button id="btn-deck-save" class="btn btn-primary">💾 デッキを保存</button>
+            <button id="btn-deck-clear" class="btn btn-ghost">クリア</button>
+          </div>
+        </div>
+
+        <!-- 右：カード検索＆カタログ -->
+        <div class="panel deck-catalog-pane">
+          <div class="pane-header">
+            <h2>🔍 カード検索（クリックで追加）</h2>
+            <span id="deck-catalog-count" class="count-badge">0件</span>
+          </div>
+          <div id="deck-search-controls" class="search-controls"></div>
+          <div id="deck-catalog-grid" class="card-catalog-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== カードプール＆スプレッドシート管理タブ ==================== -->
+    <section id="tab-cards" class="tab-panel">
+      <div class="cards-top-grid">
+        <!-- スプレッドシート / CSV / 画像連携パネル -->
+        <div class="panel">
+          <h2>📊 スプレッドシート・データ連携</h2>
+          <p class="help-text">
+            Googleスプレッドシートでカード一覧を管理し、URL取得・コピペ・CSV読込のいずれかで取り込めます。
+          </p>
+
+          <div class="import-mode-row">
+            <label>取り込み方式：</label>
+            <label class="radio-label"><input type="radio" name="import-mode" value="merge" checked> 既存に追加・上書き（マージ）</label>
+            <label class="radio-label"><input type="radio" name="import-mode" value="replace"> 既存を入れ替え（カラー7色は自動維持）</label>
+          </div>
+
+          <!-- 1. GoogleスプレッドシートURL読込 -->
+          <div class="import-box">
+            <h3>1. GoogleスプレッドシートURLから直接読み込み</h3>
+            <p class="help-xs">スプレッドシートを「リンクを知っている全員が閲覧可」または「ファイル→共有→ウェブに公開(CSV)」にしてURLを貼り付けてください。</p>
+            <div class="inline-form">
+              <input type="url" id="sheet-url-input" placeholder="https://docs.google.com/spreadsheets/d/...">
+              <button id="btn-fetch-sheet" class="btn btn-primary">☁ 読み込み</button>
+            </div>
+          </div>
+
+          <!-- 2. スプレッドシートからコピペ -->
+          <div class="import-box">
+            <h3>2. スプレッドシートから範囲コピー＆貼り付け（一番確実）</h3>
+            <p class="help-xs">ヘッダー行を含めてコピーし、下の欄に貼り付けて「取り込み」を押してください（TSV/CSV両対応）。</p>
+            <textarea id="paste-csv-input" rows="4" placeholder="id&#9;name&#9;type&#9;cardClass&#9;colors&#9;lv&#9;power&#9;tags&#9;limit&#9;rarity&#9;effectText&#9;effectCode&#9;imageUrl"></textarea>
+            <div class="btn-row">
+              <button id="btn-import-paste" class="btn btn-accent">📋 貼り付けデータを取り込み</button>
+              <button id="btn-export-csv" class="btn btn-ghost">⬇ 現在のカード一覧をCSV出力</button>
+              <button id="btn-export-json" class="btn btn-ghost">⬇ JSON出力</button>
+            </div>
+          </div>
+
+          <!-- 3. ファイル＆端末内ローカル画像保存 -->
+          <div class="import-box">
+            <h3>3. ファイル読込 / 端末内ローカル画像保存（外部公開不要・次回も保持）</h3>
+            <p class="help-xs">選んだ画像はサーバーに送信されず、お使いのスマホ／PCのブラウザ内（IndexedDB）だけに保存されます。ファイル名をカード番号（例：<code>NJ01-001.png</code>）にすると自動で紐付きます。</p>
+            <div class="btn-row wrap">
+              <label class="btn btn-secondary file-btn">
+                📄 CSV / JSONファイル読込
+                <input type="file" id="input-cards-file" accept=".csv,.tsv,.json,.txt" hidden>
+              </label>
+              <label class="btn btn-secondary file-btn">
+                🖼 ローカル画像フォルダ読込（PC向け）
+                <input type="file" id="input-image-folder" accept="image/*" multiple webkitdirectory hidden>
+              </label>
+              <label class="btn btn-primary file-btn">
+                🖼 画像ファイル複数選択（スマホOK）
+                <input type="file" id="input-image-files" accept="image/*" multiple hidden>
+              </label>
+              <button id="btn-clear-local-images" class="btn btn-ghost">🧹 端末内画像を全削除 (<span id="local-image-count">0</span>枚)</button>
+              <button id="btn-reset-sample" class="btn btn-danger">🔄 サンプルに戻す</button>
+            </div>
+            <p id="import-feedback" class="feedback-msg"></p>
+          </div>
+        </div>
+
+        <!-- アプリ内カード編集＆効果ビルダー -->
+        <div class="panel">
+          <div class="pane-header">
+            <h2>✏ カード新規登録・編集</h2>
+            <button id="btn-card-form-clear" class="btn btn-xs btn-ghost">フォームをクリア</button>
+          </div>
+          <form id="card-editor-form" class="card-editor-form">
+            <div class="form-grid-2">
+              <div class="field-group">
+                <label>カード番号 (id) *</label>
+                <input type="text" id="ed-id" required placeholder="例: NJ01-001">
+              </div>
+              <div class="field-group">
+                <label>カード名 (name) *</label>
+                <input type="text" id="ed-name" required placeholder="例: サンプルライバー">
+              </div>
+              <div class="field-group">
+                <label>カード種類 (type)</label>
+                <select id="ed-type">
+                  <option value="LIVER">ライバー (LIVER)</option>
+                  <option value="EVENT">イベント (EVENT)</option>
+                  <option value="STAGE">ステージ (STAGE)</option>
+                  <option value="CHANNEL">チャンネル (CHANNEL)</option>
+                  <option value="COLOR">カラー (COLOR)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label>クラス (cardClass)</label>
+                <select id="ed-class">
+                  <option value="SOL">☀ ソル (SOL)</option>
+                  <option value="LUNA">☾ ルナ (LUNA)</option>
+                  <option value="STELLA">☆ ステラ (STELLA)</option>
+                  <option value="COMET">☄ コメット (COMET)</option>
+                  <option value="">なし（カラーカード用）</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label>レベル (lv)</label>
+                <input type="number" id="ed-lv" min="0" max="10" value="0">
+              </div>
+              <div class="field-group">
+                <label>パワー (power)</label>
+                <input type="number" id="ed-power" min="0" step="500" value="4000">
+              </div>
+              <div class="field-group">
+                <label>タグ (#tags / スペース区切り)</label>
+                <input type="text" id="ed-tags" placeholder="#ライブ #歌枠">
+              </div>
+              <div class="field-group">
+                <label>限定条件 (limit)</label>
+                <input type="text" id="ed-limit" placeholder="例: #ライブ">
+              </div>
+              <div class="field-group">
+                <label>レアリティ (rarity)</label>
+                <input type="text" id="ed-rarity" placeholder="C / U / R / SR">
+              </div>
+              <div class="field-group">
+                <label>画像URL（空欄可・下の端末内画像でも設定可）</label>
+                <input type="text" id="ed-image-url" placeholder="https://... (空欄でもローカル画像を設定可能)">
+              </div>
+            </div>
+
+            <div class="field-group" style="margin-bottom:8px;">
+              <label>このカードに端末内ローカル画像を設定（外部送信なし・IndexedDB保存）</label>
+              <input type="file" id="ed-local-image" accept="image/*">
+            </div>
+
+            <div class="field-group">
+              <label>色 (colors)</label>
+              <div id="ed-colors" class="color-picker-row"></div>
+            </div>
+
+            <div class="field-group">
+              <label>効果テキスト（表示・検索用）</label>
+              <textarea id="ed-effect-text" rows="2" placeholder="【登場時】カードを1枚引く。"></textarea>
+            </div>
+
+            <div class="field-group">
+              <label>自動効果コード (effectCode) — 下のビルダーで追加可能</label>
+              <input type="text" id="ed-effect-code" placeholder="例: ON_PLAY:DRAW(1);ON_ATTACK:BUFF_SELF(2000)">
+            </div>
+
+            <!-- 効果ビルダー -->
+            <div class="effect-builder-box">
+              <span class="eb-title">🧩 自動効果ビルダー</span>
+              <div class="eb-row">
+                <select id="eb-timing"></select>
+                <input type="text" id="eb-timing-param" placeholder="色等(TRIGGER用: R等)" class="eb-param">
+                <select id="eb-action"></select>
+                <input type="text" id="eb-arg" placeholder="数値/引数">
+                <button type="button" id="btn-eb-add" class="btn btn-xs btn-accent">＋ 追加</button>
+              </div>
+            </div>
+
+            <div class="btn-row">
+              <button type="submit" class="btn btn-primary">💾 カードを保存</button>
+              <button type="button" id="btn-ed-delete" class="btn btn-danger" style="display:none;">🗑 このカードを削除</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- 登録済みカードプール検索一覧 -->
+      <div class="panel cards-pool-panel">
+        <div class="pane-header">
+          <h2>📚 登録済みカードプール（キーワード検索）</h2>
+          <span id="pool-count-badge" class="count-badge">0件</span>
+        </div>
+        <div id="pool-search-controls" class="search-controls"></div>
+        <div id="pool-card-grid" class="card-catalog-grid"></div>
+      </div>
+    </section>
+
+    <!-- ==================== ルール＆記法ガイドタブ ==================== -->
+    <section id="tab-guide" class="tab-panel">
+      <div class="guide-grid">
+        <div class="panel">
+          <h2>📖 『にじなな』ルール早見表</h2>
+          <ul class="guide-list">
+            <li><strong>勝利条件①</strong>：相手の「にじエリア」に<strong>7色すべてのカラーカード</strong>を揃えたら即勝利！</li>
+            <li><strong>勝利条件②</strong>：どちらかのデッキが0枚になった時、<strong>自分のにじエリア枚数が相手より少なければ勝利</strong>（同数はデッキ0枚側の敗北）。</li>
+            <li><strong>デッキ構築</strong>：チャンネル1枚＋同クラスのメインデッキ50枚（同カード番号は4枚まで・限定条件を満たすこと）＋7色カラーカード各1枚。</li>
+            <li><strong>初期手札＆マリガン</strong>：先攻5枚・後攻7枚。先攻から順に1回だけ全戻し引き直し可能。</li>
+            <li><strong>1ターン目の特例</strong>：先攻・後攻1ターン目はスタートフェイズをスキップ。先攻1ターン目はアクションフェイズもスキップ。</li>
+            <li><strong>スタートフェイズ</strong>：手札が5枚になるまでドロー（5枚以上なら1枚ドロー）、フィールド＆ステージのヨコをすべてタテへ。</li>
+            <li><strong>メインフェイズ（コスト）</strong>：手札またはセットエリアからプレイ。Lv枚数分のカードを「手札」または「フィールド」からログ送り（セット・ステージはコスト不可）。フィールド上限5枚・ステージ1枚。</li>
+            <li><strong>アクションフェイズ</strong>：タテのライバーをヨコにして、①相手のヨコ向きライバーへアタック（パワー比較・同点は双方ログ送りでバトル勝利時は不発）、または②相手のカラーラインへカラーコール（色一致でにじエリア送り・不一致なら表向きのまま）。</li>
+            <li><strong>トリガー効果</strong>：相手ターン中に自分のカラーカードが裏向きから表向きになった時、指定色の【トリガー】が発動。同時発動はターンプレイヤー→非ターンプレイヤーの順。</li>
+            <li><strong>セットフェイズ</strong>：手札から1枚まで裏向きでセットエリアへ（既存があれば既存をログ送り）。次の自分のメインフェイズに使用可能。</li>
+          </ul>
+        </div>
+
+        <div class="panel">
+          <h2>📊 スプレッドシート管理＆画像設定</h2>
+          <p class="help-text">同梱の <code>card_pool_template.csv</code> を Google スプレッドシートで開いて編集できます。列名は日本語（カード番号、カード名、種類、クラス、色、レベル、パワー、タグ、限定、レアリティ、効果、自動効果、画像URL）にも対応しています。</p>
+          <ul class="guide-list">
+            <li><strong>色 (colors)</strong>：<code>R,O,Y,G,B,I,V</code> または <code>赤,橙,黄,緑,青,藍,紫</code> をカンマ区切りで複数指定できます。</li>
+            <li><strong>クラス (cardClass)</strong>：<code>SOL</code>(ソル) / <code>LUNA</code>(ルナ) / <code>STELLA</code>(ステラ) / <code>COMET</code>(コメット)</li>
+            <li><strong>Google Drive画像</strong>：Drive上の画像ファイルを「リンクを知っている全員が閲覧可」にし、共有リンク（<code>https://drive.google.com/file/d/...</code>）を <code>imageUrl</code> 列に貼るだけで自動変換して表示します。</li>
+            <li><strong>ローカル画像</strong>：画像を <code>カード番号.png</code>（例：<code>NJ01-001.png</code>）の名前で保存し、「カード管理」タブの「ローカル画像フォルダ読込」から一括反映できます。</li>
+          </ul>
+
+          <h3>🧩 自動効果コード (effectCode) 一覧</h3>
+          <p class="help-text">書式：<code>タイミング:アクション(引数)</code> を <code>;</code> 区切りで複数記述できます。</p>
+          <div id="guide-effect-table" class="guide-table-wrap"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== 共通モーダル群 ==================== -->
+  <!-- カード詳細モーダル -->
+  <div id="modal-card-detail" class="modal-backdrop" style="display:none;">
+    <div class="modal-dialog modal-card-dialog">
+      <button class="modal-close" data-close-modal="modal-card-detail">✕</button>
+      <div id="modal-card-detail-body"></div>
+    </div>
+  </div>
+
+  <!-- 選択モーダル（コスト選択・効果対象選択・ログ一覧など） -->
+  <div id="modal-choice" class="modal-backdrop" style="display:none;">
+    <div class="modal-dialog modal-choice-dialog">
+      <div class="modal-header">
+        <h3 id="modal-choice-title">選択してください</h3>
+        <button id="modal-choice-close" class="modal-close">✕</button>
+      </div>
+      <p id="modal-choice-desc" class="help-text"></p>
+      <div id="modal-choice-list" class="choice-card-grid"></div>
+      <div class="modal-footer">
+        <button id="modal-choice-cancel" class="btn btn-ghost">キャンセル</button>
+        <button id="modal-choice-confirm" class="btn btn-primary">決定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ハイブリッド手動補助パネル -->
+  <div id="modal-manual" class="modal-backdrop" style="display:none;">
+    <div class="modal-dialog modal-wide-dialog">
+      <div class="modal-header">
+        <h3>🛠 ハイブリッド手動補助パネル</h3>
+        <button class="modal-close" data-close-modal="modal-manual">✕</button>
+      </div>
+      <p class="help-text">自動処理に未対応の固有効果や、盤面の細かな調整をいつでも手動で行えます。</p>
+      <div id="modal-manual-body"></div>
+    </div>
+  </div>
+
+  <!-- ローカル対戦 ターン交代プライバシー幕 -->
+  <div id="modal-privacy" class="modal-backdrop privacy-backdrop" style="display:none;">
+    <div class="modal-dialog privacy-dialog">
+      <h2 id="privacy-title">プレイヤー交代</h2>
+      <p id="privacy-desc">次のプレイヤーに画面を渡してください。</p>
+      <button id="btn-privacy-ready" class="btn btn-primary btn-lg">準備OK（盤面を表示）</button>
+    </div>
+  </div>
+
+  <!-- トースト通知 -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- スクリプト読込（file:// 直開きでも動作する通常スクリプト構成） -->
+  <script src="js/constants.js"></script>
+  <script src="js/sampleData.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/effectEngine.js"></script>
+  <script src="js/gameEngine.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/online.js"></script>
+  <script src="js/ui.js"></script>
+</body>
+</html>

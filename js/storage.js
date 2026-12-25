@@ -1,0 +1,566 @@
+// データ永続化・CSV/TSV(スプレッドシート)連携・画像解決モジュール
+(function (global) {
+  const N = (global.Nijinana = global.Nijinana || {});
+
+  const KEYS = {
+    CARDS: 'nijinana_cards_v1',
+    DECKS: 'nijinana_decks_v1',
+    LOCAL_IMAGES: 'nijinana_local_images_v1',
+    SETTINGS: 'nijinana_settings_v1'
+  };
+
+  // メモリ上のローカル画像マップ（カードID -> ObjectURL または DataURL）
+  const runtimeImageMap = new Map();
+
+  // ===== IndexedDB ローカル画像永続ストア（サーバーに上げず端末内のみで保持） =====
+  const IDB_NAME = 'nijinana_local_images_db_v1';
+  const IDB_STORE = 'images';
+
+  function openImageDb() {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') {
+        reject(new Error('IndexedDB未対応'));
+        return;
+      }
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  // 画像ファイルをブラウザ内で軽量リサイズ（長辺最大640px）してDataURL化
+  function resizeImageFileToDataUrl(file, maxSide = 640) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(reader.error);
+      reader.onload = () => {
+        const rawDataUrl = reader.result;
+        if (typeof Image === 'undefined' || typeof document === 'undefined') {
+          resolve(rawDataUrl);
+          return;
+        }
+        const img = new Image();
+        img.onload = () => {
+          try {
+            let w = img.naturalWidth || img.width;
+            let h = img.naturalHeight || img.height;
+            if (!w || !h) {
+              resolve(rawDataUrl);
+              return;
+            }
+            if (Math.max(w, h) > maxSide) {
+              const scale = maxSide / Math.max(w, h);
+              w = Math.round(w * scale);
+              h = Math.round(h * scale);
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            // WebPまたはJPEGで軽量圧縮してスマホ容量を節約
+            const out = canvas.toDataURL('image/jpeg', 0.84);
+            resolve(out);
+          } catch (e) {
+            resolve(rawDataUrl);
+          }
+        };
+        img.onerror = () => resolve(rawDataUrl);
+        img.src = rawDataUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  N.ImageStore = {
+    async loadAllIntoMemory() {
+      try {
+        const db = await openImageDb();
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, 'readonly');
+          const req = tx.objectStore(IDB_STORE).getAll();
+          req.onsuccess = () => {
+            const rows = req.result || [];
+            rows.forEach((r) => {
+              if (r && r.id && r.dataUrl) {
+                runtimeImageMap.set(r.id, r.dataUrl);
+              }
+            });
+            resolve(rows.length);
+          };
+          req.onerror = () => reject(req.error);
+        });
+      } catch (e) {
+        return 0;
+      }
+    },
+
+    async putMany(entries) {
+      // entries: [{ id, dataUrl }]
+      entries.forEach((e) => runtimeImageMap.set(e.id, e.dataUrl));
+      try {
+        const db = await openImageDb();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          const store = tx.objectStore(IDB_STORE);
+          entries.forEach((e) => {
+            store.put({ id: e.id, dataUrl: e.dataUrl, updatedAt: Date.now() });
+          });
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch (e) {
+        console.warn('IndexedDB保存スキップ（メモリのみ保持）:', e);
+      }
+    },
+
+    async clearAll() {
+      runtimeImageMap.clear();
+      try {
+        const db = await openImageDb();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).clear();
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch (e) {}
+    },
+
+    getCount() {
+      return runtimeImageMap.size;
+    }
+  };
+
+  // Google Drive 共有リンクを直接表示可能なサムネイルURLに変換
+  N.resolveImageUrl = function (card) {
+    if (!card) return '';
+    if (runtimeImageMap.has(card.id)) {
+      return runtimeImageMap.get(card.id);
+    }
+    const upper = String(card.id || '').toUpperCase();
+    if (runtimeImageMap.has(upper)) {
+      return runtimeImageMap.get(upper);
+    }
+    const raw = (card.imageUrl || '').trim();
+    if (!raw) return '';
+    // Google Drive 形式1: https://drive.google.com/file/d/FILE_ID/view...
+    const m1 = raw.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+    if (m1) {
+      return `https://drive.google.com/thumbnail?id=${m1[1]}&sz=w600`;
+    }
+    // Google Drive 形式2: https://drive.google.com/open?id=FILE_ID または uc?id=FILE_ID
+    const m2 = raw.match(/drive\.google\.com\/(?:open|uc)\?[^#]*id=([a-zA-Z0-9_-]+)/);
+    if (m2) {
+      return `https://drive.google.com/thumbnail?id=${m2[1]}&sz=w600`;
+    }
+    return raw;
+  };
+
+  // ローカル画像ファイル群を軽量リサイズしてカードIDに紐付け＋端末内IndexedDBへ永続保存
+  N.registerLocalImages = async function (fileList) {
+    let matched = 0;
+    let totalSaved = 0;
+    const cards = N.Storage.getCards();
+    const idLookup = new Map(cards.map((c) => [c.id.toUpperCase(), c.id]));
+    const entries = [];
+
+    for (const file of Array.from(fileList || [])) {
+      if (!file.type || !file.type.startsWith('image/')) continue;
+      const baseRaw = file.name.replace(/\.[^.]+$/, '').trim();
+      const baseUpper = baseRaw.toUpperCase();
+      const targetId = idLookup.get(baseUpper) || baseUpper;
+      if (idLookup.has(baseUpper)) matched++;
+      try {
+        const dataUrl = await resizeImageFileToDataUrl(file, 640);
+        entries.push({ id: targetId, dataUrl });
+        totalSaved++;
+      } catch (e) {
+        console.warn('画像変換失敗:', file.name, e);
+      }
+    }
+
+    if (entries.length > 0) {
+      await N.ImageStore.putMany(entries);
+    }
+    return { matched, totalSaved };
+  };
+
+  // 単体画像ファイルを指定カードIDへ端末内保存
+  N.registerSingleLocalImage = async function (cardId, file) {
+    const cleanId = String(cardId || '').trim();
+    if (!cleanId || !file) return false;
+    const dataUrl = await resizeImageFileToDataUrl(file, 640);
+    await N.ImageStore.putMany([{ id: cleanId, dataUrl }]);
+    return true;
+  };
+
+  // カードデータ1件の正規化
+  N.normalizeCard = function (raw) {
+    const id = String(raw.id || '').trim();
+    const name = String(raw.name || '').trim();
+    const type = N.normalizeType(raw.type);
+    const cardClass = type === 'COLOR' ? '' : N.normalizeClass(raw.cardClass || raw.class);
+
+    // 色配列（"R,O,Y" / "赤/橙" / 配列 すべて対応）
+    let colors = [];
+    if (Array.isArray(raw.colors)) {
+      colors = raw.colors.map(N.normalizeColor).filter(Boolean);
+    } else if (raw.colors || raw.color) {
+      colors = String(raw.colors || raw.color)
+        .split(/[,/|、・\s]+/)
+        .map(N.normalizeColor)
+        .filter(Boolean);
+    }
+    colors = Array.from(new Set(colors));
+
+    // タグ配列（"#ライブ,#歌枠" や "ライブ 歌枠" 対応）
+    let tags = [];
+    if (Array.isArray(raw.tags)) {
+      tags = raw.tags.map((t) => String(t).trim()).filter(Boolean);
+    } else if (raw.tags) {
+      tags = String(raw.tags)
+        .split(/[,/|、\s]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+    }
+    tags = tags.map((t) => (t.startsWith('#') ? t : `#${t}`));
+
+    return {
+      id: id || `CARD-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      name: name || '無名カード',
+      type,
+      cardClass,
+      colors,
+      lv: Number.isFinite(Number(raw.lv)) ? Math.max(0, parseInt(raw.lv, 10)) : 0,
+      power: Number.isFinite(Number(raw.power)) ? Math.max(0, parseInt(raw.power, 10)) : 0,
+      tags,
+      limit: String(raw.limit || '').trim(),
+      rarity: String(raw.rarity || '').trim(),
+      effectText: String(raw.effectText || raw.effect_text || raw.text || '').trim(),
+      effectCode: String(raw.effectCode || raw.effect_code || '').trim(),
+      imageUrl: String(raw.imageUrl || raw.image_url || raw.image || '').trim()
+    };
+  };
+
+  // RFC4180準拠 CSV / TSV パーサー（セル内改行・ダブルクォート対応）
+  N.parseDelimitedText = function (text, forcedDelimiter) {
+    const clean = String(text || '').replace(/^\uFEFF/, '');
+    if (!clean.trim()) return [];
+
+    // デリミタ自動判定（1行目にタブが多ければTSV＝スプレッドシートコピペ）
+    const firstLine = clean.split(/\r?\n/)[0] || '';
+    const delimiter = forcedDelimiter || ((firstLine.match(/\t/g) || []).length >= 3 ? '\t' : ',');
+
+    const rows = [];
+    let row = [];
+    let field = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < clean.length; i++) {
+      const ch = clean[i];
+      const next = clean[i + 1];
+
+      if (inQuotes) {
+        if (ch === '"' && next === '"') {
+          field += '"';
+          i++;
+        } else if (ch === '"') {
+          inQuotes = false;
+        } else {
+          field += ch;
+        }
+      } else {
+        if (ch === '"') {
+          inQuotes = true;
+        } else if (ch === delimiter) {
+          row.push(field);
+          field = '';
+        } else if (ch === '\r' && next === '\n') {
+          row.push(field);
+          rows.push(row);
+          row = [];
+          field = '';
+          i++;
+        } else if (ch === '\n' || ch === '\r') {
+          row.push(field);
+          rows.push(row);
+          row = [];
+          field = '';
+        } else {
+          field += ch;
+        }
+      }
+    }
+    if (field.length > 0 || row.length > 0) {
+      row.push(field);
+      rows.push(row);
+    }
+
+    const nonEmpty = rows.filter((r) => r.some((cell) => String(cell).trim() !== ''));
+    if (nonEmpty.length < 2) return [];
+
+    // 日本語ヘッダーでも英語ヘッダーでも認識できるようにマッピング
+    const headerMap = {
+      'id': 'id', 'カード番号': 'id', '番号': 'id', 'card_id': 'id',
+      'name': 'name', 'カード名': 'name', '名前': 'name',
+      'type': 'type', '種類': 'type', 'カード種類': 'type',
+      'cardclass': 'cardClass', 'class': 'cardClass', 'クラス': 'cardClass',
+      'colors': 'colors', 'color': 'colors', '色': 'colors', 'カラー': 'colors',
+      'lv': 'lv', 'level': 'lv', 'レベル': 'lv', 'コスト': 'lv',
+      'power': 'power', 'パワー': 'power',
+      'tags': 'tags', 'tag': 'tags', 'タグ': 'tags', '#': 'tags', '特徴': 'tags',
+      'limit': 'limit', '限定': 'limit', '限定条件': 'limit',
+      'rarity': 'rarity', 'レアリティ': 'rarity', 'レア': 'rarity',
+      'effecttext': 'effectText', 'effect_text': 'effectText', '効果': 'effectText', '効果テキスト': 'effectText', 'テキスト': 'effectText',
+      'effectcode': 'effectCode', 'effect_code': 'effectCode', '自動効果': 'effectCode', '効果コード': 'effectCode',
+      'imageurl': 'imageUrl', 'image_url': 'imageUrl', 'image': 'imageUrl', '画像': 'imageUrl', '画像url': 'imageUrl'
+    };
+
+    const headers = nonEmpty[0].map((h) => {
+      const key = String(h).trim().toLowerCase().replace(/\s+/g, '');
+      return headerMap[key] || String(h).trim();
+    });
+
+    const records = [];
+    for (let i = 1; i < nonEmpty.length; i++) {
+      const cells = nonEmpty[i];
+      const obj = {};
+      headers.forEach((h, idx) => {
+        obj[h] = cells[idx] !== undefined ? cells[idx] : '';
+      });
+      if (String(obj.id || '').trim() || String(obj.name || '').trim()) {
+        records.push(N.normalizeCard(obj));
+      }
+    }
+    return records;
+  };
+
+  // カード配列をCSV文字列へ変換（スプレッドシート出力用・BOM付き）
+  N.exportCardsToCsv = function (cards) {
+    const escape = (val) => {
+      const s = String(val === undefined || val === null ? '' : val);
+      if (/[",\r\n]/.test(s)) {
+        return `"${s.replace(/"/g, '""')}"`;
+      }
+      return s;
+    };
+    const lines = [N.CSV_HEADERS.join(',')];
+    cards.forEach((c) => {
+      const row = [
+        c.id,
+        c.name,
+        c.type,
+        c.cardClass,
+        (c.colors || []).join(','),
+        c.lv,
+        c.power,
+        (c.tags || []).join(' '),
+        c.limit,
+        c.rarity,
+        c.effectText,
+        c.effectCode,
+        c.imageUrl
+      ];
+      lines.push(row.map(escape).join(','));
+    });
+    return '\uFEFF' + lines.join('\r\n');
+  };
+
+  // GoogleスプレッドシートURLをCSV取得可能URLに変換
+  N.convertSheetUrlToCsv = function (inputUrl) {
+    const url = String(inputUrl || '').trim();
+    if (!url) return '';
+    // すでに「ウェブに公開」のCSV出力URLならそのまま
+    if (url.includes('output=csv') || url.includes('tqx=out:csv') || url.includes('format=csv')) {
+      return url;
+    }
+    // 通常の編集・閲覧URLからシートIDとgidを抽出して gviz CSV エンドポイントへ変換
+    const idMatch = url.match(/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+    if (idMatch) {
+      const gidMatch = url.match(/gid=(\d+)/);
+      const gidParam = gidMatch ? `&gid=${gidMatch[1]}` : '';
+      return `https://docs.google.com/spreadsheets/d/${idMatch[1]}/gviz/tq?tqx=out:csv${gidParam}`;
+    }
+    return url;
+  };
+
+  // ストレージ操作API
+  N.Storage = {
+    getCards() {
+      try {
+        const raw = localStorage.getItem(KEYS.CARDS);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return parsed.map(N.normalizeCard);
+          }
+        }
+      } catch (e) {
+        console.warn('カード読み込み失敗:', e);
+      }
+      return N.SAMPLE_CARDS.map(N.normalizeCard);
+    },
+
+    saveCards(cards) {
+      const normalized = cards.map(N.normalizeCard);
+      // 7色のデフォルトカラーカードが無い場合は自動補完
+      N.COLOR_ORDER.forEach((col) => {
+        const hasColor = normalized.some((c) => c.type === 'COLOR' && c.colors.includes(col));
+        if (!hasColor) {
+          const sampleColor = N.SAMPLE_CARDS.find((c) => c.id === `COL-${col}`);
+          if (sampleColor) normalized.unshift(N.normalizeCard(sampleColor));
+        }
+      });
+      localStorage.setItem(KEYS.CARDS, JSON.stringify(normalized));
+      return normalized;
+    },
+
+    upsertCards(newCards, mode) {
+      // mode: 'merge'（同じIDは上書き・新規追加） or 'replace'（総入れ替え）
+      if (mode === 'replace') {
+        return this.saveCards(newCards);
+      }
+      const existing = this.getCards();
+      const map = new Map(existing.map((c) => [c.id, c]));
+      newCards.forEach((c) => {
+        const norm = N.normalizeCard(c);
+        map.set(norm.id, norm);
+      });
+      return this.saveCards(Array.from(map.values()));
+    },
+
+    deleteCard(cardId) {
+      const next = this.getCards().filter((c) => c.id !== cardId);
+      return this.saveCards(next);
+    },
+
+    resetToSample() {
+      localStorage.removeItem(KEYS.CARDS);
+      localStorage.removeItem(KEYS.DECKS);
+      return {
+        cards: this.getCards(),
+        decks: this.getDecks()
+      };
+    },
+
+    getDecks() {
+      try {
+        const raw = localStorage.getItem(KEYS.DECKS);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch (e) {
+        console.warn('デッキ読み込み失敗:', e);
+      }
+      return JSON.parse(JSON.stringify(N.SAMPLE_DECKS));
+    },
+
+    saveDecks(decks) {
+      localStorage.setItem(KEYS.DECKS, JSON.stringify(decks));
+      return decks;
+    },
+
+    upsertDeck(deck) {
+      const decks = this.getDecks();
+      const idx = decks.findIndex((d) => d.id === deck.id);
+      if (idx >= 0) decks[idx] = deck;
+      else decks.push(deck);
+      return this.saveDecks(decks);
+    },
+
+    deleteDeck(deckId) {
+      const decks = this.getDecks().filter((d) => d.id !== deckId);
+      return this.saveDecks(decks);
+    },
+
+    getSettings() {
+      try {
+        const raw = localStorage.getItem(KEYS.SETTINGS);
+        if (raw) return JSON.parse(raw);
+      } catch (e) {}
+      return { sheetUrl: '', playerName: 'プレイヤー1' };
+    },
+
+    saveSettings(patch) {
+      const current = this.getSettings();
+      const next = Object.assign({}, current, patch);
+      localStorage.setItem(KEYS.SETTINGS, JSON.stringify(next));
+      return next;
+    }
+  };
+
+  // デッキの公式ルール検証
+  N.validateDeck = function (deck, cardMap) {
+    const errors = [];
+    const warnings = [];
+
+    if (!deck) return { valid: false, errors: ['デッキが選択されていません'], warnings };
+
+    const channel = cardMap.get(deck.channelId);
+    if (!channel || channel.type !== 'CHANNEL') {
+      errors.push('チャンネルカードが1枚設定されていません。');
+    }
+
+    const cards = deck.cards || [];
+    if (cards.length !== N.RULES.DECK_SIZE) {
+      errors.push(`メインデッキはちょうど${N.RULES.DECK_SIZE}枚必要です（現在 ${cards.length}枚）。`);
+    }
+
+    // 同番号4枚制限・クラス一致・限定条件チェック
+    const counts = new Map();
+    cards.forEach((cid) => {
+      counts.set(cid, (counts.get(cid) || 0) + 1);
+    });
+
+    counts.forEach((cnt, cid) => {
+      const card = cardMap.get(cid);
+      if (!card) {
+        errors.push(`未登録カードが含まれています: ${cid}`);
+        return;
+      }
+      if (card.type === 'CHANNEL' || card.type === 'COLOR') {
+        errors.push(`メインデッキに${N.CARD_TYPES[card.type]}カードは入れられません: ${card.name}`);
+      }
+      if (cnt > N.RULES.MAX_SAME_CARD) {
+        errors.push(`同じカード番号は${N.RULES.MAX_SAME_CARD}枚までです: ${card.name} (${cnt}枚)`);
+      }
+      if (channel && card.cardClass && card.cardClass !== channel.cardClass) {
+        errors.push(`チャンネルと異なるクラスです: ${card.name}`);
+      }
+      // 限定条件（チャンネルのタグまたは名前に一致するか）
+      if (channel && card.limit) {
+        const lim = card.limit.trim();
+        const matchesTag = (channel.tags || []).some((t) => t === lim || t === `#${lim}`);
+        const matchesName = channel.name.includes(lim);
+        if (!matchesTag && !matchesName) {
+          errors.push(`限定条件「${lim}」をチャンネルが満たしていません: ${card.name}`);
+        }
+      }
+    });
+
+    // カラーカード7色チェック
+    const colorIds = deck.colorIds || [];
+    const seenColors = new Set();
+    colorIds.forEach((cid) => {
+      const c = cardMap.get(cid);
+      if (c && c.type === 'COLOR' && c.colors[0]) seenColors.add(c.colors[0]);
+    });
+    if (seenColors.size < 7) {
+      warnings.push('カラーカードが7色揃っていないため、対戦開始時に不足分を自動補完します。');
+    }
+
+    return {
+      valid: errors.length === 0,
+      errors,
+      warnings
+    };
+  };
+})(window);

@@ -1,0 +1,9 @@
+{
+  "name": "にじなな シミュレーター",
+  "short_name": "にじななSim",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f4f7fc",
+  "theme_color": "#ffffff",
+  "lang": "ja"
+}
