@@ -21,7 +21,10 @@
     deckSearch: { keyword: '', type: '', cardClass: '', lv: '', colors: [], autoOnly: false },
     poolSearch: { keyword: '', type: '', cardClass: '', lv: '', colors: [], autoOnly: false },
     editingCardId: null,
-    choiceModalState: null
+    choiceModalState: null,
+    onlineChoiceReqId: null,
+    onlineChoiceTimer: null,
+    onlineWaitingChoice: false
   };
 
   // HTMLエスケープ
@@ -316,6 +319,8 @@
       selected: [],
       exact: opts.exact !== false,
       count: opts.count || 1,
+      costMode: !!opts.costMode,
+      costMap: opts.costMap || null,
       readOnly: !!opts.readOnly,
       onConfirm: opts.onConfirm,
       onCancel: opts.onCancel
@@ -335,11 +340,26 @@
     cancelBtn.style.display = opts.hideCancel ? 'none' : '';
     closeBtn.style.display = opts.hideCancel ? 'none' : '';
 
+    const calcSelectedCost = () => {
+      if (!app.choiceModalState.costMode || !app.choiceModalState.costMap) {
+        return app.choiceModalState.selected.length;
+      }
+      return app.choiceModalState.selected.reduce((sum, u) => sum + (app.choiceModalState.costMap[u] || 1), 0);
+    };
+
     const updateConfirmState = () => {
       if (opts.readOnly) return;
-      const len = app.choiceModalState.selected.length;
-      confirmBtn.disabled = app.choiceModalState.exact ? len !== app.choiceModalState.count : len === 0;
-      confirmBtn.textContent = `決定 (${len}/${app.choiceModalState.count})`;
+      const val = calcSelectedCost();
+      const target = app.choiceModalState.count;
+      if (app.choiceModalState.costMode) {
+        const hasDouble = app.choiceModalState.selected.some((u) => (app.choiceModalState.costMap[u] || 1) >= 2);
+        const valid = val === target || (hasDouble && val === target + 1 && val - 2 < target);
+        confirmBtn.disabled = !valid;
+        confirmBtn.textContent = `決定 (コスト ${val}/${target})`;
+      } else {
+        confirmBtn.disabled = app.choiceModalState.exact ? val !== target : val === 0;
+        confirmBtn.textContent = `決定 (${val}/${target})`;
+      }
     };
 
     listEl.innerHTML = '';
@@ -368,11 +388,12 @@
             sel.splice(idx, 1);
             div.classList.remove('selected');
           } else {
-            if (app.choiceModalState.count === 1) {
+            if (app.choiceModalState.count === 1 && !app.choiceModalState.costMode) {
               sel.length = 0;
               listEl.querySelectorAll('.choice-item').forEach((el) => el.classList.remove('selected'));
             }
-            if (sel.length < app.choiceModalState.count) {
+            const curTotal = calcSelectedCost();
+            if (curTotal < app.choiceModalState.count) {
               sel.push(item.uid);
               div.classList.add('selected');
             }
@@ -538,9 +559,44 @@
           app.online.syncState(app.engine.serializeState());
         }
       } else if (packet.type === 'STATE_SYNC') {
+        clearOnlineChoiceWait();
         app.selectedAttackerUid = null;
         showOnlineBattleView();
         app.engine.loadSerializedState(packet.payload);
+      } else if (packet.type === 'CHOICE_REQUEST') {
+        const req = packet.payload;
+        if (!req || req.playerIndex !== app.online.myPlayerIndex) return;
+        const st = app.engine.state;
+        const myAutoOn = !st || !Array.isArray(st.interruptAuto) || st.interruptAuto[app.online.myPlayerIndex] !== false;
+        // 自分の割り込み確認がOFFなら、割り込みリクエストは即自動パスを返送
+        if (req.isInterrupt && !myAutoOn) {
+          app.online.sendChoiceResponse(req.requestId, ['__NO_INTERCEPT__']);
+          return;
+        }
+        // 既存モーダルがあれば閉じて最新の確認モーダルを表示
+        if (app.choiceModalState) closeChoiceModal(false);
+        openChoiceModal({
+          title: req.title || '⚡ 割り込み・効果の確認',
+          desc: req.isInterrupt ? '発動する効果を選ぶか、「発動しない」を選んで決定してください。' : `${req.count}枚選択してください。`,
+          options: req.options || [],
+          count: req.count || 1,
+          exact: true,
+          hideCancel: true,
+          onConfirm: (selectedUids) => {
+            app.online.sendChoiceResponse(req.requestId, selectedUids);
+          }
+        });
+      } else if (packet.type === 'CHOICE_RESPONSE') {
+        const res = packet.payload;
+        if (!res || !app.onlineWaitingChoice || res.requestId !== app.onlineChoiceReqId) return;
+        clearOnlineChoiceWait();
+        app.engine.resolvePendingChoice(res.selectedUids || []);
+        syncOnlineIfNeeded();
+      } else if (packet.type === 'INTERRUPT_PREF') {
+        const pref = packet.payload;
+        if (pref && app.engine.state) {
+          app.engine.setInterruptAuto(pref.playerIndex, pref.enabled);
+        }
       } else if (packet.type === 'CHAT') {
         if (app.engine.state) {
           app.engine.addLog(`💬 [${packet.payload.senderName}] ${packet.payload.text}`);
@@ -598,16 +654,64 @@
     input.value = '';
   }
 
+  function clearOnlineChoiceWait() {
+    if (app.onlineChoiceTimer) {
+      clearTimeout(app.onlineChoiceTimer);
+      app.onlineChoiceTimer = null;
+    }
+    app.onlineWaitingChoice = false;
+    app.onlineChoiceReqId = null;
+  }
+
+  function forceSkipOnlineChoiceWait() {
+    const st = app.engine.state;
+    clearOnlineChoiceWait();
+    if (!st || !st.pendingChoice) return;
+    const ch = st.pendingChoice;
+    const fallback = ch.isInterrupt ? ['__NO_INTERCEPT__'] : ch.options.slice(0, ch.count).map((o) => o.uid);
+    app.engine.addLog('⏩ 相手側確認をスキップしました。');
+    app.engine.resolvePendingChoice(fallback);
+    syncOnlineIfNeeded();
+  }
+
   function syncOnlineIfNeeded() {
     if (app.engine.state && app.engine.state.mode === 'online' && app.online.connected) {
-      // 相手側トリガー等で未解決選択が残っている場合は進行不能を防ぐため自動解決
-      if (app.engine.state.pendingChoice && app.engine.state.pendingChoice.playerIndex !== app.online.myPlayerIndex) {
-        const ch = app.engine.state.pendingChoice;
-        const autoPicks = ch.options.slice(0, ch.count).map((o) => o.uid);
-        app.engine.resolvePendingChoice(autoPicks);
+      const ch = app.engine.state.pendingChoice;
+      // 相手の判断が必要な割り込み・トリガー選択が発生した場合、P2Pで相手画面へ確認モーダルを送信！
+      if (ch && ch.playerIndex !== app.online.myPlayerIndex) {
+        const oppAutoOn = !Array.isArray(app.engine.state.interruptAuto) || app.engine.state.interruptAuto[ch.playerIndex] !== false;
+        if (ch.isInterrupt && !oppAutoOn) {
+          app.engine.resolvePendingChoice(['__NO_INTERCEPT__']);
+          syncOnlineIfNeeded();
+          return;
+        }
+        if (!app.onlineWaitingChoice) {
+          const reqId = `req_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+          app.onlineChoiceReqId = reqId;
+          app.onlineWaitingChoice = true;
+          // 相手画面にも最新盤面を見せてから選択確認モーダルを送信
+          app.online.syncState(app.engine.serializeState());
+          app.online.sendChoiceRequest({
+            requestId: reqId,
+            playerIndex: ch.playerIndex,
+            title: ch.title,
+            count: ch.count,
+            isInterrupt: Boolean(ch.isInterrupt),
+            options: ch.options
+          });
+          // 30秒タイムアウトでフリーズ防止
+          app.onlineChoiceTimer = setTimeout(() => {
+            if (app.onlineWaitingChoice && app.onlineChoiceReqId === reqId) {
+              toast('相手側の応答がタイムアウトしたため自動スキップしました。', 'info');
+              forceSkipOnlineChoiceWait();
+            }
+          }, 30000);
+          renderCenterControls(app.engine.state, getViewerIndex(app.engine.state));
+        }
         return;
       }
-      if (!app.engine.state.pendingChoice) {
+      if (!ch) {
+        clearOnlineChoiceWait();
         app.online.syncState(app.engine.serializeState());
       }
     }
@@ -633,7 +737,7 @@
       return state.activePlayer === 0;
     }
     if (state.mode === 'online') {
-      return state.activePlayer === app.online.myPlayerIndex;
+      return state.activePlayer === app.online.myPlayerIndex && !app.onlineWaitingChoice;
     }
     return state.activePlayer === viewer;
   }
@@ -669,6 +773,15 @@
 
     document.getElementById('btn-undo').disabled = app.engine.history.length === 0 || state.mode === 'online';
 
+    // 割り込み確認（AUTO / OFF）ボタンの現在表示を更新
+    const intBtn = document.getElementById('btn-toggle-interrupt');
+    if (intBtn) {
+      const myIdx = state.mode === 'online' ? app.online.myPlayerIndex : viewer;
+      const isAuto = !Array.isArray(state.interruptAuto) || state.interruptAuto[myIdx] !== false;
+      intBtn.textContent = isAuto ? '⚡ 確認: AUTO' : '⚡ 確認: OFF';
+      intBtn.className = `btn btn-xs ${isAuto ? 'btn-accent' : 'btn-ghost'}`;
+    }
+
     // 相手＆自分盤面を描画
     renderPlayerBoard(document.getElementById('zone-opponent'), state, opponent, false, viewer);
     renderPlayerBoard(document.getElementById('zone-self'), state, viewer, true, viewer);
@@ -688,9 +801,12 @@
           : !state.players[ch.playerIndex].isCpu;
 
       if (isMyChoice && !app.choiceModalState) {
+        const chooserName = state.players[ch.playerIndex]?.name || '';
         openChoiceModal({
           title: ch.title,
-          desc: `${ch.count}枚選択してください。`,
+          desc: ch.isInterrupt
+            ? `[${chooserName}] 発動する割り込み効果を選ぶか、「発動しない」を選んで決定してください。`
+            : `[${chooserName}] ${ch.count}枚選択してください。`,
           options: ch.options,
           count: ch.count,
           exact: true,
@@ -784,8 +900,16 @@
             .join('');
 
     // チャンネル・ステージ・セットエリア
+    const channelActivate =
+      isSelf &&
+      canAct &&
+      state.phase === 'MAIN' &&
+      p.channel &&
+      !p.channel.activatedThisTurn &&
+      N.EffectEngine.getEffectsForTiming(p.channel.card, 'ACTIVATE_MAIN').length > 0;
+
     const channelHtml = p.channel
-      ? buildCardHtml(p.channel, { zone: 'channel', owner: pIdx, compact: true })
+      ? buildCardHtml(p.channel, { zone: 'channel', owner: pIdx, compact: true, showActivate: channelActivate })
       : '<span style="font-size:0.7rem;color:#64748b;">なし</span>';
 
     const stageActivate =
@@ -1227,14 +1351,30 @@
     const p = app.engine.state.players[pIdx];
     const lv = inst.card.lv || 0;
 
-    // コスト候補：自分自身を除く手札＋フィールド
+    // コスト候補：自分自身を除く手札＋フィールド（椎名唯華 BP01-041 等の2枚分コスト対応）
+    const costMap = {};
     const costOptions = [
-      ...p.hand.filter((c) => c.uid !== inst.uid).map((c) => ({ uid: c.uid, card: c.card, label: `[手札] ${c.card.name}`, sub: `Lv${c.card.lv}` })),
-      ...p.field.map((c) => ({ uid: c.uid, card: c.card, label: `[場] ${c.card.name}`, sub: `P${app.engine.getEffectivePower(pIdx, c)} / ${c.rested ? 'ヨコ' : 'タテ'}` }))
+      ...p.hand
+        .filter((c) => c.uid !== inst.uid)
+        .map((c) => {
+          costMap[c.uid] = 1;
+          return { uid: c.uid, card: c.card, label: `[手札] ${c.card.name}`, sub: `Lv${c.card.lv}` };
+        }),
+      ...p.field.map((c) => {
+        const cv = app.engine.getCostValueForCard(pIdx, inst, c.uid);
+        costMap[c.uid] = cv;
+        return {
+          uid: c.uid,
+          card: c.card,
+          label: `[場] ${c.card.name}${cv >= 2 ? ' ★2枚分' : ''}`,
+          sub: `P${app.engine.getEffectivePower(pIdx, c)} / ${c.rested ? 'ヨコ' : 'タテ'}${cv >= 2 ? ' / コスト2枚分' : ''}`
+        };
+      })
     ];
 
-    if (costOptions.length < lv) {
-      toast(`コスト不足です（必要: 手札またはフィールドから${lv}枚）`, 'error');
+    const maxPayable = Object.values(costMap).reduce((s, v) => s + v, 0);
+    if (maxPayable < lv) {
+      toast(`コスト不足です（必要: 合計${lv}枚分 / 現在最大${maxPayable}枚分）`, 'error');
       return;
     }
 
@@ -1268,9 +1408,11 @@
     } else {
       openChoiceModal({
         title: `${inst.card.name}（Lv${lv}）のコスト支払い`,
-        desc: `手札またはフィールドからちょうど${lv}枚選んでログに送ります（セット・ステージは選択不可）。`,
+        desc: `手札またはフィールドから合計${lv}枚分選んでログに送ります（セット・ステージは選択不可）。`,
         options: costOptions,
         count: lv,
+        costMode: true,
+        costMap,
         exact: true,
         onConfirm: (selectedUids) => {
           executeWithCosts(selectedUids);
@@ -1301,7 +1443,17 @@
 
     if (state.phase === 'MULLIGAN') {
       const mPlayer = state.players[state.mulliganStep];
-      if (!canAct) {
+      if (state.mode === 'online' && app.onlineWaitingChoice) {
+      hintEl.textContent = '⏳ 相手の割り込み・効果発動確認を待っています（最大30秒）...';
+      const skipBtn = document.createElement('button');
+      skipBtn.className = 'btn btn-xs btn-ghost';
+      skipBtn.textContent = '⏩ 応答がない場合はスキップ';
+      skipBtn.addEventListener('click', forceSkipOnlineChoiceWait);
+      btnsEl.appendChild(skipBtn);
+      return;
+    }
+
+    if (!canAct) {
         hintEl.textContent = `⏳ ${mPlayer.name} のマリガン判断を待っています...`;
         return;
       }
@@ -1324,6 +1476,16 @@
 
       btnsEl.appendChild(keepBtn);
       btnsEl.appendChild(redrawBtn);
+      return;
+    }
+
+    if (state.mode === 'online' && app.onlineWaitingChoice) {
+      hintEl.textContent = '⏳ 相手の割り込み・効果発動確認を待っています（最大30秒）...';
+      const skipBtn = document.createElement('button');
+      skipBtn.className = 'btn btn-xs btn-ghost';
+      skipBtn.textContent = '⏩ 応答がない場合はスキップ';
+      skipBtn.addEventListener('click', forceSkipOnlineChoiceWait);
+      btnsEl.appendChild(skipBtn);
       return;
     }
 
@@ -2496,6 +2658,19 @@
     });
     document.getElementById('btn-toggle-setup').addEventListener('click', () => {
       document.getElementById('play-setup-bar').style.display = 'none';
+    });
+
+    document.getElementById('btn-toggle-interrupt').addEventListener('click', () => {
+      const st = app.engine.state;
+      if (!st) return;
+      const myIdx = st.mode === 'online' ? app.online.myPlayerIndex : getViewerIndex(st);
+      const cur = !Array.isArray(st.interruptAuto) || st.interruptAuto[myIdx] !== false;
+      const next = !cur;
+      app.engine.setInterruptAuto(myIdx, next);
+      if (st.mode === 'online' && app.online.connected) {
+        app.online.sendInterruptPref(myIdx, next);
+      }
+      toast(next ? '⚡ 割り込み確認を AUTO（条件成立時に確認）にしました。' : '⚡ 割り込み確認を OFF（自動スキップ）にしました。', 'info');
     });
 
     document.getElementById('btn-undo').addEventListener('click', () => {

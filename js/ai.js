@@ -854,12 +854,22 @@
         return { uid: c.uid, fromField: true, power: effP, ease: discardEase };
       });
 
-      // 盤面の頭数（行動回数）を維持するため、フィールドからコストに切るのは5枚満杯で上位カードを出す時のみ
-      const allowFieldCost = inst.card.type === 'LIVER' && inst.card.lv >= 1 && p.field.length >= N.RULES.FIELD_LIMIT;
+      // 盤面の頭数（行動回数）を維持するため、フィールドからコストに切るのは5枚満杯で上位カードを出す時、または2枚分イベントコスト持ちを使う時
+      const allowFieldCost =
+        (inst.card.type === 'LIVER' && inst.card.lv >= 1 && p.field.length >= N.RULES.FIELD_LIMIT) ||
+        (inst.card.type === 'EVENT' && p.field.some((c) => engine.getCostValueForCard(pIdx, inst, c.uid) >= 2));
       const allCands = [...handCands, ...(allowFieldCost ? fieldCands : [])].sort((a, b) => b.ease - a.ease);
-      if (allCands.length < lv) return null;
-
-      const picked = allCands.slice(0, lv);
+      const picked = [];
+      let paidValue = 0;
+      for (const cand of allCands) {
+        if (paidValue >= lv) break;
+        const val = engine.getCostValueForCard(pIdx, inst, cand.uid);
+        if (paidValue + val <= lv || (val >= 2 && paidValue + 1 < lv)) {
+          picked.push(cand);
+          paidValue += val;
+        }
+      }
+      if (paidValue < lv) return null;
       const costUids = picked.map((x) => x.uid);
       const fieldCostCount = picked.filter((x) => x.fromField).length;
       const fieldCostPower = picked.reduce((sum, x) => sum + x.power, 0);

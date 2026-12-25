@@ -190,6 +190,34 @@
     sendChat(senderName, text) {
       this.send('CHAT', { senderName, text });
     }
+
+    // オンライン相手側へ割り込み・トリガー選択確認をリクエスト（画像URLは安全のため除外）
+    sendChoiceRequest(req) {
+      const safeOptions = (req.options || []).map((o) => ({
+        uid: o.uid,
+        label: o.label,
+        sub: o.sub || '',
+        card: o.card ? Object.assign({}, o.card, { imageUrl: '' }) : null
+      }));
+      this.send('CHOICE_REQUEST', {
+        requestId: req.requestId,
+        playerIndex: req.playerIndex,
+        title: req.title,
+        count: req.count || 1,
+        isInterrupt: Boolean(req.isInterrupt),
+        options: safeOptions
+      });
+    }
+
+    // 相手側からの割り込み・選択回答を返送
+    sendChoiceResponse(requestId, selectedUids) {
+      this.send('CHOICE_RESPONSE', { requestId, selectedUids: selectedUids || [] });
+    }
+
+    // 割り込み確認（AUTO / OFF）設定を相手と同期
+    sendInterruptPref(playerIndex, enabled) {
+      this.send('INTERRUPT_PREF', { playerIndex, enabled: Boolean(enabled) });
+    }
   }
 
   N.OnlineManager = OnlineManager;

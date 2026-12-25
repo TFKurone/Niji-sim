@@ -103,7 +103,12 @@
   // 自動効果タイミング定義（公式総合ルール 7.5.3.1 準拠）
   N.EFFECT_TIMINGS = [
     { id: 'ON_PLAY', label: '【登場時】' },
+    { id: 'ON_ALLY_PLAY', label: '【味方登場時】' },
     { id: 'ON_EVENT', label: '【イベント】' },
+    { id: 'ON_SELF_EFFECT_LOG', label: '【自効果ログ送り時】' },
+    { id: 'INTERRUPT_ATTACK', label: '【被攻撃時割込】' },
+    { id: 'INTERRUPT_COLOR_CALL', label: '【被カラーコール時割込】' },
+    { id: 'REPLACE_DESTROY', label: '【攻撃破壊身代わり】' },
     { id: 'ON_ATTACK', label: '【アタック時】' },
     { id: 'ON_BATTLE_WIN', label: '【バトル勝利時】' },
     { id: 'ON_ALLY_BATTLE_WIN', label: '【味方バトル勝利時】' },
@@ -176,7 +181,22 @@
     { id: 'SWAP_SET_HAND', label: 'セットを手札へ戻し手札1枚をセット', argHint: '引数不要' },
     { id: 'SEARCH_TAG', label: '山札から指定タグ/名前をサーチ', argHint: 'タグまたはカード名' },
     { id: 'MILL_SELF', label: '自分の山札をログ送り', argHint: '枚数 (例: 1)' },
-    { id: 'DISCARD_HAND', label: '自分の手札をログ送り', argHint: '枚数 (例: 1)' }
+    { id: 'DISCARD_HAND', label: '自分の手札をログ送り', argHint: '枚数 (例: 1)' },
+    { id: 'REST_AND_FREEZE_ENEMY', label: '相手ライバーをヨコ＆次ターン復帰不可', argHint: '枚数 (例: 1)' },
+    { id: 'DOUBLE_EVENT_COST', label: '同#イベント発動時2枚分コスト(常時)', argHint: '引数不要' },
+    { id: 'POSSESSION_BATTLE', label: 'パワーが異なる2体のうち小さい方をログ送り', argHint: '引数不要' },
+    { id: 'DISCARD_BOUNCE_SAME_LV', label: '手札Lv以下捨て同Lv相手全バウンス', argHint: '上限Lv (例: 3)' },
+    { id: 'SCRY_REORDER', label: '山札上N枚を見て並び替え上か下へ', argHint: '枚数 (例: 5)' },
+    { id: 'CANCEL_ATTACK_SELF_LOG', label: '他味方被攻撃時ヨコ自身ログ送りでバトル中止', argHint: '引数不要' },
+    { id: 'CANCEL_FIRST_ATTACK_ALLY_LOG', label: '初回被攻撃時他味方ログ送りで攻撃中止', argHint: '引数不要' },
+    { id: 'BUFF_ATTACKED_ALLY', label: '他味方被攻撃時バトル中パワー+', argHint: '数値 (例: 1000)' },
+    { id: 'CANCEL_CC_REVEAL_MY_COLOR', label: '被カラーコール時ヨコで裏カラー表にし中止', argHint: '引数不要' },
+    { id: 'CANCEL_FIRST_CC_DEBI_LOG', label: '初回カラーコール時ヨコ指定名ログ送りで中止', argHint: '名前 (例: でびでび・でびる)' },
+    { id: 'REPLACE_DESTROY_HAND', label: '攻撃ログ送り時手札タグ1枚ログ送りで身代わり', argHint: 'タグ (例: #特異性)' },
+    { id: 'KENMOCHI_POWER_TRANSFER', label: '他#弾丸ヨコ→剣持パワー加算＆自カラー表', argHint: '引数不要' },
+    { id: 'YORUMI_STEP_UP', label: '夜見れな山札下→上1枚ログ送りLv+1登場', argHint: '引数不要' },
+    { id: 'OSEKI_LEVEL_UP', label: '場タグ1枚ログ送り→手札Lv+1タグヨコ登場', argHint: 'タグ (例: #Brown)' },
+    { id: 'SAKUYUI_MILL_PICK', label: '上1枚ログ送り→笹木咲/椎名唯華なら手札へ', argHint: '引数不要' }
   ];
 
   // スプレッドシートCSVヘッダー一覧
