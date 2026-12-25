@@ -9,8 +9,12 @@
   <link rel="manifest" href="manifest.json">
   <title>にじなな シミュレーター (NIJISANJI 7 Colors Card Game)</title>
   <link rel="stylesheet" href="css/style.css">
-  <!-- PeerJS (オンライン2人対戦用・オフライン時でもアプリ本体は動作します) -->
+  <!-- PeerJS (オンライン2人対戦＆端末同期用) -->
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js" defer></script>
+  <!-- Firebase Compat SDK (Google/メールログイン＆PC・スマホ自動同期用) -->
+  <script src="https://www.gstatic.com/firebasejs/10.13.2/firebase-app-compat.js" defer></script>
+  <script src="https://www.gstatic.com/firebasejs/10.13.2/firebase-auth-compat.js" defer></script>
+  <script src="https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore-compat.js" defer></script>
 </head>
 <body>
   <header class="app-header">
@@ -24,6 +28,8 @@
       <button class="nav-btn" data-tab="deck" role="tab">🃏 デッキ構築</button>
       <button class="nav-btn" data-tab="cards" role="tab">📊 カード管理</button>
       <button class="nav-btn" data-tab="guide" role="tab">📖 ルール・記法</button>
+      <button id="btn-open-cloud-auth" class="btn btn-xs btn-primary" type="button" title="ログインしてPC・スマホ間でデッキを自動同期">☁ ログイン / 自動同期</button>
+      <button id="btn-open-device-sync" class="btn btn-xs btn-ghost" type="button" title="6桁コードで端末間直接同期">📱 6桁同期</button>
     </nav>
   </header>
 
@@ -499,6 +505,106 @@
     </div>
   </div>
 
+  <!-- クラウドログイン＆自動同期モーダル (Firebase) -->
+  <div id="modal-cloud-auth" class="modal-backdrop" style="display:none;">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>☁ アカウント管理・クラウド自動同期</h3>
+        <button class="modal-close" data-close-modal="modal-cloud-auth">✕</button>
+      </div>
+      <p class="help-text">
+        ログインすると、PCとスマホで<strong>デッキ一覧・カードプール・設定がリアルタイム自動同期</strong>されます（データはログインした本人しか閲覧・編集できません）。
+      </p>
+
+      <!-- 未ログイン時UI -->
+      <div id="cloud-logged-out-view">
+        <button id="btn-cloud-google" class="btn btn-primary" style="width:100%;margin-bottom:12px;">🔑 Google アカウントでログイン</button>
+
+        <details style="background:var(--bg-card);border:1px solid var(--border);border-radius:8px;padding:10px;">
+          <summary style="cursor:pointer;font-size:0.84rem;font-weight:700;color:#334155;">✉ メールアドレスでログイン / 新規登録</summary>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;">
+            <input type="text" id="cloud-email" placeholder="メールアドレス" autocomplete="email">
+            <input type="password" id="cloud-password" placeholder="パスワード（6文字以上）" autocomplete="current-password" style="background:#fff;color:var(--text);border:1px solid var(--border-strong);border-radius:8px;padding:7px 10px;font-size:0.86rem;">
+            <div class="btn-row">
+              <button id="btn-cloud-email-login" class="btn btn-secondary" style="flex:1;">ログイン</button>
+              <button id="btn-cloud-email-signup" class="btn btn-ghost" style="flex:1;">新規登録</button>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- ログイン済みUI -->
+      <div id="cloud-logged-in-view" style="display:none;">
+        <div class="import-box">
+          <div style="font-size:0.85rem;margin-bottom:6px;">ログイン中：<strong id="cloud-user-label">-</strong></div>
+          <label class="checkbox-label" style="font-size:0.8rem;display:flex;align-items:center;gap:6px;margin-bottom:10px;">
+            <input type="checkbox" id="cloud-sync-cards-toggle" checked>
+            カードプールも一緒にクラウド同期する（OFFにするとデッキと設定のみ同期）
+          </label>
+          <div class="btn-row wrap">
+            <button id="btn-cloud-push-now" class="btn btn-xs btn-primary">⬆ この端末の内容を今すぐ保存</button>
+            <button id="btn-cloud-pull-now" class="btn btn-xs btn-secondary">⬇ クラウドから今すぐ読込</button>
+            <button id="btn-cloud-logout" class="btn btn-xs btn-danger">ログアウト</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="online-status-line" style="margin-top:10px;">
+        <span id="cloud-status-badge" class="status-pill">未ログイン</span>
+        <span id="cloud-status-text">ログインするとPC・スマホ間で自動同期されます。</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 端末間ペアリング同期モーダル（6桁コード・P2P直接転送） -->
+  <div id="modal-device-sync" class="modal-backdrop" style="display:none;">
+    <div class="modal-dialog modal-wide-dialog">
+      <div class="modal-header">
+        <h3>📱 端末間ペアリング同期（PC ⇔ スマホ）</h3>
+        <button id="btn-close-device-sync" class="modal-close">✕</button>
+      </div>
+      <p class="help-text">
+        外部サーバーにデータを保存せず、6桁の数字コードで端末同士を直接つないでデッキやカードプールを丸ごと同期します。
+      </p>
+
+      <div class="sync-grid">
+        <!-- 左：この端末から送る -->
+        <div class="sync-card">
+          <h4>📤 この端末から送る（送信側）</h4>
+          <div class="sync-checks">
+            <label><input type="checkbox" id="sync-opt-decks" checked> デッキ一覧（<span id="sync-count-decks">0</span>件）</label>
+            <label><input type="checkbox" id="sync-opt-cards" checked> カードプール（<span id="sync-count-cards">0</span>枚）</label>
+            <label><input type="checkbox" id="sync-opt-settings" checked> 設定（プレイヤー名・CPUレベル）</label>
+          </div>
+          <div class="sync-mode-box">
+            <label class="radio-label"><input type="radio" name="sync-merge-mode" value="replace" checked> 送信側と完全に同じにする（上書き）</label>
+            <label class="radio-label"><input type="radio" name="sync-merge-mode" value="merge"> 既存を残して追加・更新（マージ）</label>
+          </div>
+          <div class="btn-row" style="margin-top:10px;">
+            <button id="btn-sync-start-send" class="btn btn-primary">🔑 6桁コードを発行</button>
+            <button id="btn-sync-stop" class="btn btn-ghost" style="display:none;">中止</button>
+          </div>
+          <div id="sync-code-display" class="sync-code-display" style="display:none;">------</div>
+        </div>
+
+        <!-- 右：この端末で受け取る -->
+        <div class="sync-card">
+          <h4>📥 この端末で受け取る（受信側）</h4>
+          <p class="help-xs">送信側の画面に表示された6桁の数字を入力してください（ハイフンなしでもOK）。</p>
+          <div class="inline-form" style="margin-top:10px;">
+            <input type="text" id="sync-code-input" inputmode="numeric" maxlength="7" placeholder="例: 482913" style="font-size:1.15rem;letter-spacing:0.15em;text-align:center;font-weight:700;">
+            <button id="btn-sync-start-recv" class="btn btn-accent">📥 同期を受け取る</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="online-status-line" style="margin-top:12px;">
+        <span id="sync-status-badge" class="status-pill">待機前</span>
+        <span id="sync-status-text">送りたい側で「6桁コードを発行」、受け取る側でコードを入力して「同期を受け取る」を押してください。</span>
+      </div>
+    </div>
+  </div>
+
   <!-- トースト通知 -->
   <div id="toast-container" class="toast-container"></div>
 
@@ -510,6 +616,7 @@
   <script src="js/gameEngine.js"></script>
   <script src="js/ai.js"></script>
   <script src="js/online.js"></script>
+  <script src="js/cloudSync.js"></script>
   <script src="js/ui.js"></script>
 </body>
 </html>

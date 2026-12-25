@@ -466,7 +466,7 @@
       return N.SAMPLE_CARDS.map(N.normalizeCard);
     },
 
-    saveCards(cards, autoFillColors = true) {
+    saveCards(cards, autoFillColors = true, skipCloudPush = false) {
       const normalized = cards.map(N.normalizeCard);
       // カードが存在し、かつカラーカード7色が不足している場合のみ補完
       if (autoFillColors && normalized.length > 0) {
@@ -479,6 +479,7 @@
         });
       }
       localStorage.setItem(KEYS.CARDS, JSON.stringify(normalized));
+      if (!skipCloudPush && N.CloudSync) N.CloudSync.schedulePush();
       return normalized;
     },
 
@@ -541,8 +542,9 @@
       return JSON.parse(JSON.stringify(N.SAMPLE_DECKS));
     },
 
-    saveDecks(decks) {
+    saveDecks(decks, skipCloudPush = false) {
       localStorage.setItem(KEYS.DECKS, JSON.stringify(decks));
+      if (!skipCloudPush && N.CloudSync) N.CloudSync.schedulePush();
       return decks;
     },
 
@@ -567,10 +569,11 @@
       return { sheetUrl: '', playerName: 'プレイヤー1' };
     },
 
-    saveSettings(patch) {
+    saveSettings(patch, skipCloudPush = false) {
       const current = this.getSettings();
       const next = Object.assign({}, current, patch);
       localStorage.setItem(KEYS.SETTINGS, JSON.stringify(next));
+      if (!skipCloudPush && N.CloudSync) N.CloudSync.schedulePush();
       return next;
     }
   };

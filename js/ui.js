@@ -10,6 +10,7 @@
     editingDeck: null, // { id, name, channelId, colorIds, cards }
     engine: new N.GameEngine(),
     online: new N.OnlineManager(),
+    deviceSync: new N.DeviceSyncManager(),
     onlinePeerInfo: null,
 
     // UI状態
@@ -2011,6 +2012,239 @@
     app.engine.onUpdate = (state) => {
       renderGame(state);
     };
+
+    initDeviceSyncHandlers();
+    initCloudSyncHandlers();
+  }
+
+  // ===== Firebase ログイン＆リアルタイム自動同期UI =====
+  function initCloudSyncHandlers() {
+    const openBtn = document.getElementById('btn-open-cloud-auth');
+    const modal = document.getElementById('modal-cloud-auth');
+    const outView = document.getElementById('cloud-logged-out-view');
+    const inView = document.getElementById('cloud-logged-in-view');
+    const userLabel = document.getElementById('cloud-user-label');
+    const badge = document.getElementById('cloud-status-badge');
+    const statusText = document.getElementById('cloud-status-text');
+    const cardsToggle = document.getElementById('cloud-sync-cards-toggle');
+
+    if (!N.CloudSync) return;
+
+    openBtn.addEventListener('click', () => {
+      modal.style.display = 'flex';
+    });
+
+    N.CloudSync.on('auth', (user) => {
+      if (user) {
+        const display = user.displayName || user.email || 'ログイン中';
+        outView.style.display = 'none';
+        inView.style.display = 'block';
+        userLabel.textContent = user.email ? `${display} (${user.email})` : display;
+        openBtn.textContent = `☁ ${display.slice(0, 10)}`;
+        openBtn.className = 'btn btn-xs btn-success';
+      } else {
+        outView.style.display = 'block';
+        inView.style.display = 'none';
+        userLabel.textContent = '-';
+        openBtn.textContent = '☁ ログイン / 自動同期';
+        openBtn.className = 'btn btn-xs btn-primary';
+      }
+    });
+
+    N.CloudSync.on('status', (st) => {
+      badge.className = `status-pill ${st.state === 'synced' ? 'connected' : st.state === 'syncing' ? 'waiting' : st.state === 'error' ? 'error' : ''}`;
+      badge.textContent = { idle: '未ログイン', offline: 'オフライン', syncing: '同期中', synced: '同期済', error: 'エラー' }[st.state] || st.state;
+      statusText.textContent = st.message || '';
+    });
+
+    N.CloudSync.on('error', (msg) => {
+      toast(msg, 'error');
+    });
+
+    N.CloudSync.on('remote-applied', (info) => {
+      app.currentDeckId = null;
+      reloadData();
+      const s = N.Storage.getSettings();
+      if (s.playerName) document.getElementById('online-name').value = s.playerName;
+      if (s.cpuLevel) document.getElementById('play-cpu-level').value = s.cpuLevel;
+      toast(`☁ クラウドから最新データを同期しました（${info.summary || ''}）`, 'success');
+    });
+
+    cardsToggle.addEventListener('change', () => {
+      N.CloudSync.syncCardsEnabled = cardsToggle.checked;
+    });
+
+    document.getElementById('btn-cloud-google').addEventListener('click', () => {
+      N.CloudSync.signInWithGoogle();
+    });
+
+    document.getElementById('btn-cloud-email-login').addEventListener('click', () => {
+      const email = document.getElementById('cloud-email').value;
+      const pw = document.getElementById('cloud-password').value;
+      if (!email || !pw) {
+        toast('メールアドレスとパスワードを入力してください。', 'error');
+        return;
+      }
+      N.CloudSync.signInWithEmail(email, pw);
+    });
+
+    document.getElementById('btn-cloud-email-signup').addEventListener('click', () => {
+      const email = document.getElementById('cloud-email').value;
+      const pw = document.getElementById('cloud-password').value;
+      if (!email || pw.length < 6) {
+        toast('メールアドレスと6文字以上のパスワードを入力してください。', 'error');
+        return;
+      }
+      N.CloudSync.signUpWithEmail(email, pw);
+    });
+
+    document.getElementById('btn-cloud-push-now').addEventListener('click', async () => {
+      const ok = await N.CloudSync.pushNow(false);
+      if (ok) toast('クラウドへ保存しました！', 'success');
+    });
+
+    document.getElementById('btn-cloud-pull-now').addEventListener('click', async () => {
+      await N.CloudSync.pullNow();
+    });
+
+    document.getElementById('btn-cloud-logout').addEventListener('click', async () => {
+      await N.CloudSync.signOut();
+      toast('ログアウトしました。');
+    });
+
+    // ページ起動時に自動初期化（ログイン済みセッションがあれば自動復元）
+    setTimeout(() => {
+      N.CloudSync.init();
+    }, 200);
+  }
+
+  // ===== 6桁ペアリング端末同期（PC⇔スマホ） =====
+  function initDeviceSyncHandlers() {
+    const modal = document.getElementById('modal-device-sync');
+    const badge = document.getElementById('sync-status-badge');
+    const statusText = document.getElementById('sync-status-text');
+    const codeDisp = document.getElementById('sync-code-display');
+    const stopBtn = document.getElementById('btn-sync-stop');
+    const codeInput = document.getElementById('sync-code-input');
+
+    const resetStatus = () => {
+      badge.className = 'status-pill';
+      badge.textContent = '待機前';
+      statusText.textContent = '送りたい側で「6桁コードを発行」、受け取る側でコードを入力して「同期を受け取る」を押してください。';
+      codeDisp.style.display = 'none';
+      stopBtn.style.display = 'none';
+    };
+
+    const openModal = () => {
+      document.getElementById('sync-count-decks').textContent = String(app.decks.length);
+      document.getElementById('sync-count-cards').textContent = String(app.cards.length);
+      resetStatus();
+      modal.style.display = 'flex';
+    };
+
+    const closeModal = () => {
+      app.deviceSync.close();
+      modal.style.display = 'none';
+    };
+
+    document.getElementById('btn-open-device-sync').addEventListener('click', openModal);
+    document.getElementById('btn-close-device-sync').addEventListener('click', closeModal);
+
+    app.deviceSync.on('status', (st) => {
+      badge.className = `status-pill ${st.state === 'waiting' ? 'waiting' : st.state === 'error' ? 'error' : st.state === 'transferring' ? 'connected' : ''}`;
+      badge.textContent = { connecting: '接続中', waiting: '待機中', transferring: '転送中', error: 'エラー' }[st.state] || st.state;
+      statusText.textContent = st.message || '';
+      if (st.state === 'waiting' && st.code) {
+        codeDisp.textContent = `${st.code.slice(0, 3)}-${st.code.slice(3)}`;
+        codeDisp.style.display = 'block';
+        stopBtn.style.display = '';
+      } else if (st.state === 'error') {
+        codeDisp.style.display = 'none';
+        stopBtn.style.display = 'none';
+      }
+    });
+
+    app.deviceSync.on('error', (msg) => {
+      toast(msg, 'error');
+    });
+
+    app.deviceSync.on('done', (info) => {
+      badge.className = 'status-pill connected';
+      badge.textContent = '同期完了';
+      statusText.textContent = `✅ 相手端末への同期が完了しました！（${info.summary || ''}）`;
+      codeDisp.style.display = 'none';
+      stopBtn.style.display = 'none';
+      toast('相手端末への同期が完了しました！', 'success');
+    });
+
+    app.deviceSync.on('received', ({ bundle, ack }) => {
+      const mode = bundle.mode || 'replace';
+      let summaryParts = [];
+
+      if (Array.isArray(bundle.cards)) {
+        N.Storage.upsertCards(bundle.cards, mode);
+        summaryParts.push(`カード${bundle.cards.length}枚`);
+      }
+
+      if (Array.isArray(bundle.decks)) {
+        if (mode === 'replace') {
+          N.Storage.saveDecks(bundle.decks);
+        } else {
+          const cur = N.Storage.getDecks();
+          const map = new Map(cur.map((d) => [d.id, d]));
+          bundle.decks.forEach((d) => map.set(d.id, d));
+          N.Storage.saveDecks(Array.from(map.values()));
+        }
+        summaryParts.push(`デッキ${bundle.decks.length}件`);
+      }
+
+      if (bundle.settings && typeof bundle.settings === 'object') {
+        N.Storage.saveSettings(bundle.settings);
+        if (bundle.settings.playerName) document.getElementById('online-name').value = bundle.settings.playerName;
+        if (bundle.settings.cpuLevel) document.getElementById('play-cpu-level').value = bundle.settings.cpuLevel;
+      }
+
+      app.currentDeckId = null;
+      reloadData();
+      const summary = summaryParts.join(' / ');
+      ack(summary);
+
+      badge.className = 'status-pill connected';
+      badge.textContent = '同期完了';
+      statusText.textContent = `✅ 同期を受け取りました！（${summary}）`;
+      codeInput.value = '';
+      toast(`端末同期が完了しました（${summary}）！`, 'success');
+    });
+
+    document.getElementById('btn-sync-start-send').addEventListener('click', () => {
+      const includeDecks = document.getElementById('sync-opt-decks').checked;
+      const includeCards = document.getElementById('sync-opt-cards').checked;
+      const includeSettings = document.getElementById('sync-opt-settings').checked;
+      if (!includeDecks && !includeCards && !includeSettings) {
+        toast('送信する項目を1つ以上選んでください。', 'error');
+        return;
+      }
+      const modeEl = document.querySelector('input[name="sync-merge-mode"]:checked');
+      const mode = modeEl ? modeEl.value : 'replace';
+
+      app.deviceSync.startSender(() => ({
+        version: 1,
+        mode,
+        decks: includeDecks ? N.Storage.getDecks() : null,
+        cards: includeCards ? N.Storage.getCards() : null,
+        settings: includeSettings ? N.Storage.getSettings() : null
+      }));
+    });
+
+    document.getElementById('btn-sync-stop').addEventListener('click', () => {
+      app.deviceSync.close();
+      resetStatus();
+      toast('同期待機を中止しました。');
+    });
+
+    document.getElementById('btn-sync-start-recv').addEventListener('click', () => {
+      app.deviceSync.startReceiver(codeInput.value);
+    });
   }
 
   function updateLocalImageCountBadge() {
