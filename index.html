@@ -63,6 +63,7 @@
               <option value="lv2" selected>Lv2 中級（標準）</option>
               <option value="lv3">Lv3 上級（戦略AI）</option>
               <option value="lv4">Lv4 最強（先読み探索）</option>
+              <option value="lv5">Lv5 極（最強更新＋環境ランダム）</option>
             </select>
           </div>
           <div class="field-group" id="play-first-wrap">
@@ -83,6 +84,21 @@
             <button id="btn-start-game" class="btn btn-primary">▶ 対戦スタート</button>
             <button id="btn-toggle-setup" class="btn btn-ghost" style="display:none;">▲ 設定を隠す</button>
           </div>
+        </div>
+
+        <!-- Lv5 極（最強更新＆勝率上位タイプ別ランダムデッキ選出）パネル -->
+        <div id="lv5-meta-panel" class="lv5-meta-panel" style="display:none;">
+          <div class="lv5-meta-top">
+            <label class="checkbox-label" style="font-weight:700;color:#4338ca;">
+              <input type="checkbox" id="lv5-random-meta-deck" checked>
+              🎲 勝率上位タイプ別デッキをランダム使用（対戦ごとに勝率に応じて自動選出・戦績で更新）
+            </label>
+            <div class="btn-row wrap">
+              <button id="btn-lv5-evolve" type="button" class="btn btn-xs btn-primary">🧬 今すぐ自己対戦で強化</button>
+              <button id="btn-lv5-reset" type="button" class="btn btn-xs btn-ghost">↺ 学習リセット</button>
+            </div>
+          </div>
+          <div id="lv5-meta-status" class="lv5-meta-status"></div>
         </div>
 
         <!-- オンライン対戦専用ロビー -->

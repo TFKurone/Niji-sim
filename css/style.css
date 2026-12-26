@@ -335,6 +335,29 @@ textarea:focus {
   margin-left: auto;
 }
 
+/* Lv5 極（最強更新＆勝率上位タイプ別ランダムデッキ選出パネル） */
+.lv5-meta-panel {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: linear-gradient(135deg, #eef2ff 0%, #fdf2f8 100%);
+  border: 1.5px solid #a5b4fc;
+  border-radius: 10px;
+}
+
+.lv5-meta-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.lv5-meta-status .stat-chip.dim {
+  opacity: 0.55;
+  border-style: dashed;
+}
+
 .online-lobby {
   margin-top: 12px;
   padding-top: 12px;

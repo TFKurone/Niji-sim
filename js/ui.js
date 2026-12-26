@@ -444,12 +444,50 @@
 
   function updateSetupVisibility() {
     const mode = document.getElementById('play-mode').value;
+    const cpuLevel = document.getElementById('play-cpu-level').value || 'lv2';
+    const isLv5 = mode === 'cpu' && cpuLevel === 'lv5';
+    const lv5RandEl = document.getElementById('lv5-random-meta-deck');
+    const useLv5Random = isLv5 && lv5RandEl && lv5RandEl.checked;
+
     document.getElementById('online-lobby').style.display = mode === 'online' ? 'block' : 'none';
     document.getElementById('play-deck-p1-wrap').style.display = mode === 'online' ? 'none' : '';
+    const p1Sel = document.getElementById('play-deck-p1');
+    if (p1Sel) {
+      p1Sel.disabled = useLv5Random;
+      p1Sel.title = useLv5Random ? 'Lv5の勝率上位タイプ別ランダム選出がONのため自動選択されます' : '';
+    }
     document.getElementById('play-cpu-level-wrap').style.display = mode === 'cpu' ? '' : 'none';
+    const lv5Panel = document.getElementById('lv5-meta-panel');
+    if (lv5Panel) {
+      lv5Panel.style.display = isLv5 ? 'block' : 'none';
+      if (isLv5) renderLv5MetaPanel();
+    }
     document.getElementById('play-first-wrap').style.display = mode === 'online' ? 'none' : '';
     document.getElementById('play-privacy-wrap').style.display = mode === 'local' ? '' : 'none';
     document.getElementById('btn-start-game').style.display = mode === 'online' ? 'none' : '';
+  }
+
+  function renderLv5MetaPanel() {
+    const el = document.getElementById('lv5-meta-status');
+    if (!el || !N.Lv5Meta) return;
+    const meta = N.Lv5Meta.load();
+    const ranking = N.Lv5Meta.getMetaDeckRanking(app.cardMap);
+    const availCnt = ranking.filter((r) => r.available).length;
+    const myWr = meta.totalGames > 0 ? `${Math.round((meta.totalWins / meta.totalGames) * 100)}% (${meta.totalWins}勝${meta.totalGames - meta.totalWins}敗)` : '未対戦';
+    const chips = ranking
+      .map((r, idx) => {
+        const pct = (r.wr * 100).toFixed(1);
+        return `<span class="stat-chip ${r.available ? '' : 'dim'}" title="${esc(r.name)} (${r.wins}/${r.games})">${idx + 1}. ${esc(r.typeLabel)}: <strong>${pct}%</strong>${r.available ? '' : ' (未読込)'}</span>`;
+      })
+      .join('');
+    el.innerHTML = `
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:5px;font-size:0.78rem;">
+        <span class="tag-pill" style="background:#4f46e5;color:#fff;">🧬 第${meta.generation}世代</span>
+        <span>対人通算: <strong>${esc(myWr)}</strong></span>
+        <span style="color:#64748b;">${availCnt > 0 ? `環境プリセット ${availCnt}/${ranking.length}種 使用可能` : '※カードプール未読込時はマイデッキから勝率順ランダム選出'}</span>
+      </div>
+      <div style="display:flex;gap:5px;flex-wrap:wrap;">${chips}</div>
+    `;
   }
 
   function startLocalOrCpuGame() {
@@ -458,7 +496,17 @@
     const cpuLevel = document.getElementById('play-cpu-level').value || 'lv2';
     N.Storage.saveSettings({ cpuLevel });
     const deck0 = app.decks.find((d) => d.id === document.getElementById('play-deck-p0').value) || app.decks[0];
-    const deck1 = app.decks.find((d) => d.id === document.getElementById('play-deck-p1').value) || deck0;
+    let deck1 = app.decks.find((d) => d.id === document.getElementById('play-deck-p1').value) || deck0;
+
+    // Lv5 勝率上位タイプ別ランダムデッキ選出
+    let lv5Picked = null;
+    const lv5RandEl = document.getElementById('lv5-random-meta-deck');
+    if (mode === 'cpu' && cpuLevel === 'lv5' && lv5RandEl && lv5RandEl.checked && N.Lv5Meta) {
+      lv5Picked = N.Lv5Meta.pickAdaptiveDeck(app.cardMap, app.decks);
+      if (lv5Picked && lv5Picked.deck) {
+        deck1 = lv5Picked.deck;
+      }
+    }
 
     if (!deck0 || !deck1) {
       toast('デッキが見つかりません。先にデッキを作成してください。', 'error');
@@ -469,11 +517,15 @@
     const firstPlayer = mode === 'solo' ? 0 : firstSel === 'random' ? Math.floor(Math.random() * 2) : parseInt(firstSel, 10);
 
     const cpuLabel = N.CpuAI.LEVEL_LABELS[cpuLevel] || cpuLevel.toUpperCase();
+    const lv5Gen = cpuLevel === 'lv5' && N.Lv5Meta ? `・第${N.Lv5Meta.load().generation}世代` : '';
+    const cpuName = lv5Picked
+      ? `CPU (${cpuLabel}${lv5Gen} / ${lv5Picked.typeLabel})`
+      : `CPU (${cpuLabel}${lv5Gen})`;
     const names =
       mode === 'solo'
         ? ['自分（一人回し）', '仮想相手（練習的）']
         : mode === 'cpu'
-        ? ['あなた', `CPU (${cpuLabel})`]
+        ? ['あなた', cpuName]
         : ['プレイヤー1', 'プレイヤー2'];
 
     app.selectedAttackerUid = null;
@@ -488,6 +540,13 @@
       firstPlayer,
       names
     });
+
+    if (lv5Picked && app.engine.state) {
+      app.engine.state.lv5MetaDeckId = lv5Picked.metaDeckId;
+      app.engine.addLog(`🎲 Lv5極が勝率上位タイプ【${lv5Picked.typeLabel}：${lv5Picked.name}（現在勝率 ${(lv5Picked.wr * 100).toFixed(1)}%）】を自動選出しました！`);
+      renderBattleLog();
+      toast(`🎲 Lv5選出デッキ: ${lv5Picked.typeLabel}（${lv5Picked.name}）`, 'info');
+    }
 
     document.getElementById('play-setup-bar').style.display = 'none';
     document.getElementById('btn-toggle-setup').style.display = '';
@@ -759,13 +818,25 @@
       app.lastLocalPlayer = currentActor;
     }
 
-    // HUD更新
-    document.getElementById('hud-turn-badge').textContent = `T${state.turn}`;
+    // HUD更新（分かりやすい「先攻○T / 後攻○T」表記）
+    document.getElementById('hud-turn-badge').textContent = app.engine.getTurnDisplayLabel();
     document.getElementById('hud-active-name').textContent =
       state.phase === 'MULLIGAN'
         ? `マリガン: ${state.players[state.mulliganStep].name}`
         : `${state.players[state.activePlayer].name} のターン`;
     document.getElementById('hud-phase-badge').textContent = N.PHASES[state.phase]?.label || state.phase;
+
+    // Lv5 対戦決着時に自動で戦績＆学習ウェイトを更新（「最強を更新し続ける」）
+    if (state.phase === 'GAME_OVER' && N.Lv5Meta) {
+      const lr = N.Lv5Meta.recordMatchResult(state);
+      if (lr) {
+        if (lr.evolved) {
+          app.engine.addLog(`🧬 Lv5極が敗因を学習し、第${lr.generation}世代へ最強ウェイトを更新しました！`);
+          toast(`🧬 Lv5極が学習して第${lr.generation}世代へ進化しました！`, 'success');
+        }
+        renderLv5MetaPanel();
+      }
+    }
 
     document.querySelectorAll('#hud-phase-steps span').forEach((sp) => {
       sp.classList.toggle('active', sp.dataset.phase === state.phase);
@@ -2716,6 +2787,39 @@
   // ===== 共通モーダル・ボタン初期化 =====
   function initGlobalEvents() {
     document.getElementById('play-mode').addEventListener('change', updateSetupVisibility);
+    document.getElementById('play-cpu-level').addEventListener('change', updateSetupVisibility);
+    const lv5RandCheck = document.getElementById('lv5-random-meta-deck');
+    if (lv5RandCheck) lv5RandCheck.addEventListener('change', updateSetupVisibility);
+
+    const lv5EvolveBtn = document.getElementById('btn-lv5-evolve');
+    if (lv5EvolveBtn) {
+      lv5EvolveBtn.addEventListener('click', () => {
+        lv5EvolveBtn.disabled = true;
+        lv5EvolveBtn.textContent = '🧬 自己対戦学習中...';
+        setTimeout(() => {
+          const res = N.Lv5Meta.evolveBySelfPlay(app.cardMap, app.decks, 8);
+          lv5EvolveBtn.disabled = false;
+          lv5EvolveBtn.textContent = '🧬 今すぐ自己対戦で強化';
+          renderLv5MetaPanel();
+          if (res.improved) {
+            toast(`🧬 自己対戦で新ウェイトが勝利（${res.candWins}/${res.total}）！第${res.generation}世代へ進化しました！`, 'success');
+          } else {
+            toast(`🧪 自己対戦テスト完了（候補 ${res.candWins}/${res.total}）— 現第${res.generation}世代の最強ウェイトを維持しました。`, 'info');
+          }
+        }, 40);
+      });
+    }
+
+    const lv5ResetBtn = document.getElementById('btn-lv5-reset');
+    if (lv5ResetBtn) {
+      lv5ResetBtn.addEventListener('click', () => {
+        if (!confirm('Lv5の学習世代・戦績・デッキ勝率を初期状態（研究済み最強ベース）に戻しますか？')) return;
+        N.Lv5Meta.reset();
+        renderLv5MetaPanel();
+        toast('Lv5の学習データを初期化しました。');
+      });
+    }
+
     document.getElementById('btn-start-game').addEventListener('click', startLocalOrCpuGame);
 
     document.getElementById('btn-show-setup').addEventListener('click', () => {

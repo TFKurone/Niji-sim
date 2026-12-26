@@ -195,6 +195,18 @@
       return { solo: '一人回し', cpu: 'CPU対戦', local: 'ローカル2人対戦', online: 'オンライン対戦' }[mode] || mode;
     }
 
+    // 分かりやすい「先攻○T / 後攻○T」ラベルを返す
+    getTurnDisplayLabel() {
+      const s = this.state;
+      if (!s) return '準備中';
+      if (s.phase === 'MULLIGAN') return 'マリガン';
+      const p = s.players[s.activePlayer];
+      const ownTurn = (p && p.turnsTaken) || Math.ceil(s.turn / 2);
+      if (s.mode === 'solo') return `自分${ownTurn}T`;
+      const side = s.activePlayer === s.firstPlayer ? '先攻' : '後攻';
+      return `${side}${ownTurn}T`;
+    }
+
     addLog(msg) {
       if (!this.state) return;
       const now = new Date();
@@ -266,7 +278,7 @@
       if (p.stage) p.stage.activatedThisTurn = false;
       if (p.channel) p.channel.activatedThisTurn = false;
 
-      this.addLog(`━━━ ターン ${s.turn}：${p.name} のターン ━━━`);
+      this.addLog(`━━━ ${this.getTurnDisplayLabel()}：${p.name} のターン ━━━`);
 
       // 公式ルール：各プレイヤーの1ターン目はスタートフェイズをスキップ
       if (p.turnsTaken === 1) {
