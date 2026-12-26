@@ -261,7 +261,10 @@
           <!-- 編集中デッキの統計・バリデーション・現在の採用カード帯 -->
           <div class="deck-edit-summary-row">
             <div id="deck-stats-bar" class="deck-stats-bar"></div>
-            <div id="deck-edit-curve" class="mini-cost-curve"></div>
+            <div class="deck-edit-charts-inline">
+              <div id="deck-edit-curve" class="mini-cost-curve" title="Lv分布（コストカーブ）"></div>
+              <div id="deck-edit-colors" class="mini-color-dist" title="色分布（多色カードは各色に計上）"></div>
+            </div>
           </div>
           <div id="deck-validation-box" class="validation-box"></div>
           <div id="deck-card-list" class="deck-edit-tray"></div>

@@ -1700,6 +1700,24 @@
     return bins;
   }
 
+  // 7色＋無色の枚数分布を集計（多色カードは持つ各色それぞれに+1カウント）
+  function buildColorDistributionData(cardIds) {
+    const counts = { R: 0, O: 0, Y: 0, G: 0, B: 0, I: 0, V: 0, NONE: 0 };
+    (cardIds || []).forEach((cid) => {
+      const c = app.cardMap.get(cid);
+      if (!c) return;
+      const cols = Array.isArray(c.colors) ? c.colors.filter((col) => counts[col] !== undefined) : [];
+      if (cols.length === 0) {
+        counts.NONE++;
+      } else {
+        cols.forEach((col) => {
+          counts[col]++;
+        });
+      }
+    });
+    return counts;
+  }
+
   function renderDeckBuilder() {
     document.getElementById('deck-view-list').style.display = app.deckViewMode === 'list' ? 'block' : 'none';
     document.getElementById('deck-view-detail').style.display = app.deckViewMode === 'detail' ? 'block' : 'none';
@@ -1797,6 +1815,27 @@
       })
       .join('');
 
+    const colCounts = buildColorDistributionData(deck.cards);
+    const maxCol = Math.max(1, ...Object.values(colCounts));
+    const colorOrderWithNone = [...N.COLOR_ORDER, 'NONE'];
+    const colorCurveHtml = colorOrderWithNone
+      .map((code) => {
+        const cnt = colCounts[code] || 0;
+        const pct = Math.round((cnt / maxCol) * 100);
+        const info = N.COLORS[code];
+        const hex = info ? info.hex : '#94a3b8';
+        const label = info ? info.name : '無';
+        const isZeroColor = code !== 'NONE' && cnt === 0;
+        return `
+          <div class="curve-col ${isZeroColor ? 'zero-color' : ''}" title="${label}: ${cnt}枚">
+            <span class="curve-num">${cnt}</span>
+            <div class="curve-bar color-bar" style="height:${cnt > 0 ? Math.max(6, pct) : 3}%;background:${cnt > 0 ? hex : '#e2e8f0'}"></div>
+            <span class="curve-lv" style="color:${info ? hex : '#64748b'}">${label}</span>
+          </div>
+        `;
+      })
+      .join('');
+
     document.getElementById('deck-detail-hero').innerHTML = `
       <div class="deck-detail-thumb">
         ${thumbUrl ? `<img src="${esc(thumbUrl)}" alt="${esc(deck.name)}" onerror="this.style.display='none'">` : `<div class="deck-box-cover-fallback">${cls ? cls.symbol : '🃏'}</div>`}
@@ -1814,9 +1853,15 @@
           <span class="stat-chip">ステージ: <strong>${typeCounts.STAGE}</strong></span>
         </div>
       </div>
-      <div class="cost-curve-box">
-        <div class="cost-curve-title">Lv 分布（コストカーブ）</div>
-        <div class="cost-curve-bars">${curveHtml}</div>
+      <div class="deck-detail-charts">
+        <div class="cost-curve-box">
+          <div class="cost-curve-title">Lv 分布（コストカーブ）</div>
+          <div class="cost-curve-bars">${curveHtml}</div>
+        </div>
+        <div class="cost-curve-box">
+          <div class="cost-curve-title">🌈 色分布 <span class="chart-note">※多色は各色に計上</span></div>
+          <div class="cost-curve-bars">${colorCurveHtml}</div>
+        </div>
       </div>
     `;
 
@@ -1957,6 +2002,27 @@
         return `<div class="mini-curve-col" title="Lv${lv}: ${cnt}枚"><div class="mini-curve-bar" style="height:${Math.max(2, h)}px"></div><span class="mini-curve-lv">${lv}</span></div>`;
       })
       .join('');
+
+    const colCounts = buildColorDistributionData(deck.cards);
+    const colorsEl = document.getElementById('deck-edit-colors');
+    if (colorsEl) {
+      colorsEl.innerHTML = [...N.COLOR_ORDER, 'NONE']
+        .map((code) => {
+          const cnt = colCounts[code] || 0;
+          const info = N.COLORS[code];
+          const hex = info ? info.hex : '#94a3b8';
+          const label = info ? info.name : '無';
+          const isZero = code !== 'NONE' && cnt === 0;
+          return `
+            <span class="mini-color-chip ${isZero ? 'is-zero' : ''}" style="border-color:${hex}" title="${label}: ${cnt}枚（多色カードは各色に計上）">
+              <span class="mini-color-dot" style="background:${hex}"></span>
+              <span class="mini-color-label">${label}</span>
+              <strong>${cnt}</strong>
+            </span>
+          `;
+        })
+        .join('');
+    }
 
     // 上段デッキトレイ描画
     const counts = new Map();

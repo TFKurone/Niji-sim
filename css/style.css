@@ -1120,14 +1120,31 @@ textarea:focus {
 
 .deck-detail-hero {
   display: grid;
-  grid-template-columns: 140px minmax(0, 1fr) 260px;
-  gap: 16px;
+  grid-template-columns: 132px minmax(190px, 1fr) minmax(360px, 480px);
+  gap: 14px;
   align-items: center;
   background: linear-gradient(135deg, #f8faff 0%, #fdf2f8 100%);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 14px;
   margin-bottom: 12px;
+}
+
+.deck-detail-charts {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr;
+  gap: 10px;
+}
+
+.chart-note {
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: #94a3b8;
+  margin-left: 4px;
+}
+
+.curve-col.zero-color .curve-num {
+  color: #dc2626;
 }
 
 .deck-detail-thumb {
@@ -1345,6 +1362,57 @@ textarea:focus {
   justify-content: space-between;
   gap: 10px;
   margin-bottom: 8px;
+}
+
+.deck-edit-charts-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mini-color-dist {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 7px;
+}
+
+.mini-color-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 999px;
+  padding: 1px 6px;
+  font-size: 0.7rem;
+  color: #0f172a;
+}
+
+.mini-color-chip.is-zero {
+  border-style: dashed;
+  opacity: 0.6;
+}
+
+.mini-color-chip.is-zero strong {
+  color: #dc2626;
+}
+
+.mini-color-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.mini-color-label {
+  font-weight: 700;
+  color: #475569;
 }
 
 .mini-cost-curve {
@@ -2149,8 +2217,13 @@ textarea:focus {
 
   .deck-layout,
   .cards-top-grid,
-  .guide-grid {
+  .guide-grid,
+  .deck-detail-hero {
     grid-template-columns: 1fr;
+  }
+
+  .deck-detail-thumb {
+    margin: 0 auto;
   }
 }
 
@@ -2184,7 +2257,8 @@ textarea:focus {
   }
   .form-grid-2,
   .detail-layout,
-  .eb-row {
+  .eb-row,
+  .deck-detail-charts {
     grid-template-columns: 1fr;
   }
   .detail-image-box {
