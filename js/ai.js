@@ -20,75 +20,95 @@
     triggerRiskPenalty: -22 // 相手の未公開トリガーを踏むリスク補正
   };
 
-  // Lv5（極）初期ウェイト：2,800試合の普遍戦略研究結果を反映（大型多色・序盤盤面・セット補充重視）
+  // Lv5（極）最強ウェイト（24次元）：451万6,460試合・第134世代共進化の最適化結果
   const LV5_DEFAULT_WEIGHTS = {
-    oppRainbow: 285,
-    myRainbow: -265,
-    knownColorMatch: 56,
-    knownColorInfo: 28,
-    myLiverCount: 52,
-    oppLiverCount: -64,
-    powerScale: 0.011,
-    standBonus: 18,
-    oppRestedBonus: 16,
-    stageBonus: 62,
-    handCardValue: 13,
-    handOver5Penalty: -10,
-    setAreaBonus: 46,
-    triggerRiskPenalty: -16
+    oppRainbow: 274,
+    myRainbow: -292,
+    knownColorMatch: 32,
+    knownColorInfo: 18,
+    myLiverCount: 69,
+    oppLiverCount: -29,
+    powerScale: 0.0185,
+    standBonus: 13,
+    oppRestedBonus: 23,
+    stageBonus: 48,
+    handCardValue: 19,
+    handOver5Penalty: -9,
+    setAreaBonus: 28,
+    triggerRiskPenalty: -38,
+    // 行動・展開ハイパーパラメータ（第134世代最適値）
+    switchRainbowThreshold: 3,
+    lvWeight: 10,
+    colorCountWeight: 7,
+    powerDeployWeight: 0.0039,
+    boardFillBonus: 49,
+    knownColorDeployBonus: 27,
+    eventCostPenalty: 33,
+    boardWipeBonus: 207,
+    boardWipeDiff: 3,
+    earlyAttackBonus: 10,
+    lateColorBonus: 23
   };
 
-  const LV5_STORAGE_KEY = 'nijinana_lv5_meta_v1';
+  const LV5_STORAGE_KEY = 'nijinana_lv5_meta_v2';
 
-  // Bot約4,000試合検証済み・勝率上位タイプ別デッキプリセット（公式ルール100%適合）
+  // 451万試合共進化＋大会優勝構築・勝率上位タイプ別デッキプリセット（全7タイプ・公式ルール100%適合）
   const LV5_META_PRESETS = [
     {
-      id: 'meta_sol_debi',
+      id: 'meta_mix_sakuyui',
+      typeLabel: '混成トリガー大型',
+      name: 'ルナ/コメット・さくゆい【451万戦1位】',
+      baseWins: 261,
+      baseGames: 416,
+      code: 'NJ7D1-44Or44OKL-OCs-ODoeODg-ODiOODu-OBleOBj-OChuOBhHxOSi1CUDAxLTEyMnxOSi1CUDAxLTA0MioyLE5KLVNEMDMtMDEzKjIsTkotQlAwMS0wMzgsTkotQlAwMS0wNjYqMixOSi1TRDAyLTAwOCxOSi1CUDAxLTA0MSoyLE5KLVNEMDMtMDA1KjQsTkotQlAwMS0wNzUsTkotQlAwMS0wNTAsTkotQlAwMS0wNzIsTkotU0QwMi0wMTMqMixOSi1CUDAxLTAzOSxOSi1CUDAxLTA1NyoyLE5KLUJQMDEtMDg2KjIsTkotU0QwMy0wMDYqMyxOSi1TRDAzLTAwMioyLE5KLVNEMDItMDAzLE5KLUJQMDEtMDQ5LE5KLVNEMDItMDAyLE5KLUJQMDEtMDQ2KjMsTkotQlAwMS0wNTkqMixOSi1TRDAyLTAwNSxOSi1CUDAxLTA1MyxOSi1CUDAxLTA2OCxOSi1TRDAzLTAxNCxOSi1CUDAxLTA4NSozLE5KLUJQMDEtMDM2LE5KLUJQMDEtMDc5KjIsTkotU0QwMy0wMDQsTkotU0QwMi0wMTAqMnxOSi1TRC1DMDEsTkotU0QtQzAyLE5KLVNELUMwMyxOSi1TRC1DMDQsTkotU0QtQzA1LE5KLVNELUMwNixOSi1TRC1DMDd8TkotQlAwMS0xMjI'
+    },
+    {
+      id: 'meta_comet_sasaki_evo',
+      typeLabel: '要塞コントロール',
+      name: '彗星・笹木要塞【451万戦2位】',
+      baseWins: 257,
+      baseGames: 416,
+      code: 'NJ7D1-5b2X5pif44O756y55pyo6KaB5aGe44Kz44Oz44OI44Ot44O844OrfE5KLVNEMDMtMDAxfE5KLVNEMDMtMDE0KjIsTkotU0QwMy0wMTAqMyxOSi1CUDAxLTA3OCxOSi1CUDAxLTA4NCxOSi1CUDAxLTA4MCoyLE5KLVNEMDMtMDAzKjMsTkotU0QwMy0wMTEqMixOSi1TRDAzLTAwNCoyLE5KLUJQMDEtMDY0KjIsTkotQlAwMS0wNzQqMixOSi1CUDAxLTA4NSozLE5KLVNEMDMtMDE1LE5KLUJQMDEtMDgzLE5KLUJQMDEtMDg2KjQsTkotQlAwMS0wNzEsTkotU0QwMy0wMDYqMyxOSi1CUDAxLTA2NSxOSi1CUDAxLTA5MCoyLE5KLVNEMDMtMDA3KjIsTkotQlAwMS0wNjMsTkotQlAwMS0wNjgsTkotQlAwMS0wNjcqMyxOSi1CUDAxLTA3NiozLE5KLUJQMDEtMDc3LE5KLUJQMDEtMDcyKjN8TkotU0QtQzAxLE5KLVNELUMwMixOSi1TRC1DMDMsTkotU0QtQzA0LE5KLVNELUMwNSxOSi1TRC1DMDYsTkotU0QtQzA3fE5KLVNEMDMtMDAx'
+    },
+    {
+      id: 'meta_sol_mito_evo',
+      typeLabel: '太陽SP大型ビート',
+      name: '太陽・JK月ノ美兎【451万戦3位】',
+      baseWins: 252,
+      baseGames: 416,
+      code: 'NJ7D1-5aSq6Zm944O7SkvmnIjjg47nvo7lhY58TkotU0QwMS0wMDF8TkotQlAwMS0wMjcsTkotQlAwMS0wMTgqMyxOSi1CUDAxLTAyNio0LE5KLUJQMDEtMDI1LE5KLVNEMDEtMDE1LE5KLVNEMDEtMDAyLE5KLVNEMDEtMDA2KjMsTkotU0QwMS0wMTEqMyxOSi1TRDAxLTAxMyozLE5KLVNEMDEtMDEyLE5KLUJQMDEtMDIyKjQsTkotQlAwMS0wMDUqNCxOSi1TRDAxLTAwMyxOSi1CUDAxLTAyMSxOSi1CUDAxLTAwNioyLE5KLUJQMDEtMDIzKjIsTkotQlAwMS0xMjMsTkotQlAwMS0wMTMqMixOSi1TRDAxLTAxNio0LE5KLVNEMDEtMDE0KjIsTkotU0QwMS0wMDUsTkotU0QwMS0wMDcsTkotU0QwMS0wMDksTkotQlAwMS0wMzAqM3xOSi1TRC1DMDEsTkotU0QtQzAyLE5KLVNELUMwMyxOSi1TRC1DMDQsTkotU0QtQzA1LE5KLVNELUMwNixOSi1TRC1DMDd8TkotU0QwMS0wMDE'
+    },
+    {
+      id: 'meta_mix_oseki_evo',
+      typeLabel: '太陽/星混成バフ',
+      name: '混成・おせき班Brown【451万戦4位】',
+      baseWins: 243,
+      baseGames: 416,
+      code: 'NJ7D1-5re35oiQ44O744GK44Gb44GN54-tQnJvd258TkotQlAwMS0xMjF8TkotQlAwMS0xMTQsTkotQlAwMS0wMjAsTkotQlAwMS0xMTcsTkotU0QwNC0wMTYqMixOSi1TRDAxLTAwMyozLE5KLVNEMDEtMDExKjMsTkotQlAwMS0wOTgsTkotU0QwMS0wMDQsTkotU0QwMS0wMTYsTkotQlAwMS0wMDQsTkotQlAwMS0wMTcqMyxOSi1CUDAxLTEwMCozLE5KLUJQMDEtMDIyKjIsTkotU0QwNC0wMDQsTkotQlAwMS0wOTUsTkotQlAwMS0wMjYqMixOSi1CUDAxLTAwNyxOSi1TRDA0LTAwNyoyLE5KLUJQMDEtMTE1LE5KLVNEMDQtMDAyLE5KLVNEMDEtMDA4LE5KLVNEMDEtMDEzLE5KLUJQMDEtMTExLE5KLVNEMDQtMDEwKjIsTkotQlAwMS0wMTgqMixOSi1TRDAxLTAxMCoyLE5KLVNEMDQtMDA2KjIsTkotQlAwMS0wOTkqNCxOSi1TRDA0LTAxMyoyLE5KLUJQMDEtMDI5fE5KLVNELUMwMSxOSi1TRC1DMDIsTkotU0QtQzAzLE5KLVNELUMwNCxOSi1TRC1DMDUsTkotU0QtQzA2LE5KLVNELUMwN3xOSi1CUDAxLTEyMQ'
+    },
+    {
+      id: 'meta_comet_sasaki_champ',
+      typeLabel: '大会優勝・笹木要塞',
+      name: '大会優勝・笹木咲コントロール',
+      baseWins: 84,
+      baseGames: 144,
+      code: 'NJ7D1-5aSn5Lya5YSq5Yud44O756y55pyo5ZKy44Kz44Oz44OI44Ot44O844OrfE5KLVNEMDMtMDAxfE5KLVNEMDMtMDAyKjQsTkotU0QwMy0wMTYqNCxOSi1TRDAzLTAwMyo0LE5KLVNEMDMtMDA2KjQsTkotU0QwMy0wMTAqMixOSi1TRDAzLTAwNCo0LE5KLUJQMDEtMDgwKjQsTkotQlAwMS0wODMqMyxOSi1TRDAzLTAwNyoyLE5KLVNEMDMtMDE0KjIsTkotU0QwMy0wMDgqNCxOSi1TRDAzLTAxMyoyLE5KLUJQMDEtMDY2KjIsTkotU0QwMy0wMDUqMixOSi1CUDAxLTA4NSxOSi1TRDAzLTAxNSo0LE5KLVNEMDMtMDA5KjJ8TkotU0QtQzAxLE5KLVNELUMwMixOSi1TRC1DMDMsTkotU0QtQzA0LE5KLVNELUMwNSxOSi1TRC1DMDYsTkotU0QtQzA3fE5KLVNEMDMtMDAx'
+    },
+    {
+      id: 'meta_luna_ibrahim_evo',
+      typeLabel: '月・超大型ランプ',
+      name: '月・勝負師イブラヒム【451万戦5位】',
+      baseWins: 234,
+      baseGames: 416,
+      code: 'NJ7D1-5pyI44O75Yud6LKg5bir44Kk44OW44Op44OS44OgfE5KLUJQMDEtMDMxfE5KLUJQMDEtMDMzLE5KLUJQMDEtMDM0LE5KLVNEMDItMDA0LE5KLUJQMDEtMDQ2KjMsTkotQlAwMS0wNDkqMixOSi1TRDAyLTAwNiozLE5KLUJQMDEtMDQwKjIsTkotQlAwMS0wNTAqMyxOSi1CUDAxLTA1NCo0LE5KLVNEMDItMDA5KjMsTkotQlAwMS0wMzkqMixOSi1CUDAxLTA0MyozLE5KLVNEMDItMDAzKjMsTkotQlAwMS0wNTIsTkotQlAwMS0wNTUsTkotQlAwMS0xMjQsTkotQlAwMS0wNDIqMyxOSi1TRDAyLTAxMSxOSi1CUDAxLTAzNSoyLE5KLVNEMDItMDA3KjMsTkotU0QwMi0wMTIqMixOSi1CUDAxLTA0OCo0LE5KLVNEMDItMDEzfE5KLVNELUMwMSxOSi1TRC1DMDIsTkotU0QtQzAzLE5KLVNELUMwNCxOSi1TRC1DMDUsTkotU0QtQzA2LE5KLVNELUMwN3xOSi1CUDAxLTAzMQ'
+    },
+    {
+      id: 'meta_sol_debi_evo',
       typeLabel: '制御・凍結ロック',
-      name: '太陽・でびでび制御',
-      baseWins: 74,
-      baseGames: 96,
-      code: 'NJ7D1-5pyA5by344O75aSq6Zm944Gn44Gz44Gn44Gz5Yi25b6hfE5KLUJQMDEtMDAyfE5KLUJQMDEtMDEwKjMsTkotQlAwMS0wMjkqNCxOSi1CUDAxLTAxMiozLE5KLUJQMDEtMDE3KjQsTkotU0QwMS0wMDIqNCxOSi1TRDAxLTAwNyo0LE5KLUJQMDEtMDE4KjQsTkotU0QwMS0wMTEqNCxOSi1CUDAxLTAxMyozLE5KLUJQMDEtMDI1KjMsTkotQlAwMS0wMTUqNCxOSi1CUDAxLTAxOSo0LE5KLUJQMDEtMDIwKjMsTkotQlAwMS0xMjMsTkotU0QwMS0wMDUsTkotU0QwMS0wMTN8TkotU0QtQzAxLE5KLVNELUMwMixOSi1TRC1DMDMsTkotU0QtQzA0LE5KLVNELUMwNSxOSi1TRC1DMDYsTkotU0QtQzA3fE5KLUJQMDEtMDE5'
-    },
-    {
-      id: 'meta_comet_lize',
-      typeLabel: '耐久・セット制御',
-      name: '彗星・リゼ制御',
-      baseWins: 50,
-      baseGames: 88,
-      code: 'NJ7D1-4pGoIOW9l-aYn-ODu-ODquOCvOWItuW-oeOAkEJvdOacgOmBqeWMluOAkXxOSi1CUDAxLTA2MnxOSi1CUDAxLTA4Mio0LE5KLVNEMDMtMDE2KjQsTkotQlAwMS0wNjMqNCxOSi1CUDAxLTA2NCo0LE5KLVNEMDMtMDAzKjQsTkotU0QwMy0wMDYqNCxOSi1TRDAzLTAxMCo0LE5KLUJQMDEtMDcxKjQsTkotQlAwMS0wNzYqMyxOSi1CUDAxLTA4Myo0LE5KLUJQMDEtMDg4KjMsTkotU0QwMy0wMTEqMyxOSi1CUDAxLTA4NSo0LE5KLUJQMDEtMTI1fE5KLVNELUMwMSxOSi1TRC1DMDIsTkotU0QtQzAzLE5KLVNELUMwNCxOSi1TRC1DMDUsTkotU0QtQzA2LE5KLVNELUMwN3xOSi1CUDAxLTA2Mg'
-    },
-    {
-      id: 'meta_sol_kenmochi',
-      typeLabel: 'SPコールビート',
-      name: '太陽・弾丸剣持',
-      baseWins: 49,
-      baseGames: 88,
-      code: 'NJ7D1-5aSq6Zm944O75by-5Li45Ymj5oyB5YiA5LmffE5KLUJQMDEtMDAxfE5KLUJQMDEtMDA1KjQsTkotU0QwMS0wMDYqNCxOSi1CUDAxLTAwNio0LE5KLUJQMDEtMDA3KjQsTkotQlAwMS0wMDgqNCxOSi1TRDAxLTAwNyo0LE5KLVNEMDEtMDEwKjMsTkotQlAwMS0wMzAqMyxOSi1CUDAxLTAwMyo0LE5KLUJQMDEtMDA0KjQsTkotQlAwMS0wMjMqNCxOSi1CUDAxLTAyNCozLE5KLUJQMDEtMDIyKjIsTkotQlAwMS0wMTYqMixOSi1CUDAxLTEyM3xOSi1TRC1DMDEsTkotU0QtQzAyLE5KLVNELUMwMyxOSi1TRC1DMDQsTkotU0QtQzA1LE5KLVNELUMwNixOSi1TRC1DMDd8TkotQlAwMS0wMDE'
-    },
-    {
-      id: 'meta_luna_ibrahim',
-      typeLabel: 'Lv3統一ランプ',
-      name: '月・勝負師イブラヒム',
-      baseWins: 47,
-      baseGames: 88,
-      code: 'NJ7D1-4pGlIOaciOODu-WLneiyoOW4q-OCpOODluODqeODkuODoOOAkEJvdOacgOmBqeWMluOAkXxOSi1CUDAxLTAzMXxOSi1CUDAxLTAzNio0LE5KLUJQMDEtMDUxKjQsTkotQlAwMS0wMzcqNCxOSi1CUDAxLTAzOCozLE5KLVNEMDItMDA2LE5KLUJQMDEtMDQ3KjQsTkotQlAwMS0wNTIqNCxOSi1CUDAxLTA1Nio0LE5KLUJQMDEtMDU4KjQsTkotU0QwMi0wMDIqMixOSi1CUDAxLTA2MCo0LE5KLVNEMDItMDA1KjMsTkotU0QwMi0wMTIqMixOSi1CUDAxLTA0NSozLE5KLUJQMDEtMDQ4KjR8TkotU0QtQzAxLE5KLVNELUMwMixOSi1TRC1DMDMsTkotU0QtQzA0LE5KLVNELUMwNSxOSi1TRC1DMDYsTkotU0QtQzA3fE5KLUJQMDEtMDMx'
-    },
-    {
-      id: 'meta_stella_ishigami',
-      typeLabel: '連鎖ミッドレンジ',
-      name: '星・特異性石神',
-      baseWins: 46,
-      baseGames: 88,
-      code: 'NJ7D1-4pGhIOaYn-ODu-eJueeVsOaAp-efs-elnuOAkEJvdOacgOmBqeWMluOAkXxOSi1CUDAxLTA5MXxOSi1CUDAxLTA5Nio0LE5KLVNEMDQtMDE0KjQsTkotQlAwMS0xMDEqMyxOSi1CUDAxLTA5NSoyLE5KLUJQMDEtMTAyKjIsTkotQlAwMS0wOTQsTkotQlAwMS0xMDUqNCxOSi1CUDAxLTEwNio0LE5KLUJQMDEtMTE5KjIsTkotU0QwNC0wMTEqMyxOSi1CUDAxLTA5Nyo0LE5KLUJQMDEtMTAzKjQsTkotQlAwMS0xMDcqNCxOSi1CUDAxLTA5OCoyLE5KLUJQMDEtMTA0KjMsTkotU0QwNC0wMDgsTkotQlAwMS0xMDgqMixOSi1CUDAxLTEyNnxOSi1TRC1DMDEsTkotU0QtQzAyLE5KLVNELUMwMyxOSi1TRC1DMDQsTkotU0QtQzA1LE5KLVNELUMwNixOSi1TRC1DMDd8TkotQlAwMS0wOTE'
-    },
-    {
-      id: 'meta_stella_kagami',
-      typeLabel: '最速全表アグロ',
-      name: '星・加賀美全表連撃',
-      baseWins: 45,
-      baseGames: 88,
-      code: 'NJ7D1-4pGqIOaYn-ODu-WKoOizgOe-juWFqOihqOmAo-aSg-OAkEJvdOacgOmBqeWMluOAkXxOSi1TRDA0LTAwMXxOSi1TRDA0LTAxMCo0LE5KLVNEMDQtMDE0KjQsTkotQlAwMS0xMTgsTkotU0QwNC0wMDQsTkotQlAwMS0xMTcqMixOSi1TRDA0LTAwMio0LE5KLVNEMDQtMDA2KjQsTkotU0QwNC0wMTEqMyxOSi1CUDAxLTEwNCxOSi1CUDAxLTEwNSo0LE5KLUJQMDEtMTEwKjIsTkotQlAwMS0xMTYsTkotU0QwNC0wMDMqMyxOSi1TRDA0LTAwOCozLE5KLUJQMDEtMTE1LE5KLVNEMDQtMDEyKjQsTkotU0QwNC0wMTUqMyxOSi1TRDA0LTAwNSo0LE5KLUJQMDEtMTI2fE5KLVNELUMwMSxOSi1TRC1DMDIsTkotU0QtQzAzLE5KLVNELUMwNCxOSi1TRC1DMDUsTkotU0QtQzA2LE5KLVNELUMwN3xOSi1TRDA0LTAwMQ'
+      name: '太陽・でびでび制御【451万戦6位】',
+      baseWins: 228,
+      baseGames: 416,
+      code: 'NJ7D1-5aSq6Zm944O744Gn44Gz44Gn44Gz5Yi25b6hfE5KLUJQMDEtMDAyfE5KLVNEMDEtMDExKjMsTkotU0QwMS0wMDksTkotQlAwMS0wMTgqMyxOSi1TRDAxLTAwNyxOSi1CUDAxLTAyNSxOSi1CUDAxLTAwMyoyLE5KLVNEMDEtMDE1KjMsTkotQlAwMS0wMjQqMixOSi1CUDAxLTAyNyxOSi1CUDAxLTAyMyozLE5KLUJQMDEtMTIzLE5KLVNEMDEtMDA1LE5KLUJQMDEtMDEwLE5KLVNEMDEtMDEwLE5KLUJQMDEtMDE3KjIsTkotQlAwMS0wMjIsTkotQlAwMS0wMTIqMixOSi1TRDAxLTAxNioyLE5KLVNEMDEtMDEyLE5KLUJQMDEtMDA4LE5KLUJQMDEtMDIwKjIsTkotQlAwMS0wMjgqMixOSi1CUDAxLTAyNiozLE5KLUJQMDEtMDE0LE5KLUJQMDEtMDA5KjIsTkotQlAwMS0wMTYqMixOSi1CUDAxLTAwNyxOSi1TRDAxLTAxMyo0fE5KLVNELUMwMSxOSi1TRC1DMDIsTkotU0QtQzAzLE5KLVNELUMwNCxOSi1TRC1DMDUsTkotU0QtQzA2LE5KLVNELUMwN3xOSi1CUDAxLTAwMg'
     }
   ];
 
@@ -99,7 +119,7 @@
     load() {
       if (this._cache) return this._cache;
       const def = {
-        generation: 1,
+        generation: 134,
         totalWins: 0,
         totalGames: 0,
         weights: Object.assign({}, LV5_DEFAULT_WEIGHTS),
@@ -1155,14 +1175,14 @@
           });
         if (activatables.length > 0 && engine.activateMainEffect(pIdx, activatables[0].uid).ok) return;
 
-        const mv = this.pickBestMainMoveLv5(engine, pIdx, knownOppColors, remainingColors);
+        const mv = this.pickBestMainMoveLv5(engine, pIdx, knownOppColors, remainingColors, w);
         if (mv && engine.playCard(pIdx, mv.cardUid, mv.source, mv.costUids, mv.replaceUid).ok) return;
         engine.nextPhase();
         return;
       }
 
       if (s.phase === 'ACTION') {
-        const mv = this.pickBestActionMoveLv5(engine, pIdx);
+        const mv = this.pickBestActionMoveLv5(engine, pIdx, w);
         if (mv) {
           if (mv.type === 'COLOR_CALL') engine.colorCall(pIdx, mv.callerUid, mv.slotUid);
           else if (mv.type === 'ATTACK') engine.attackLiver(pIdx, mv.attackerUid, mv.defenderUid);
@@ -1184,11 +1204,16 @@
       }
     },
 
-    // Lv5メイン展開選択（実験③反映：大型多色ライバー連打＆5枚補充効率を最大化）
-    pickBestMainMoveLv5(engine, pIdx, knownOppColors, remainingColors) {
+    // Lv5メイン展開選択（24次元戦略パラメータ対応・大型多色連打＆劣勢時全体除去『怒りの台パン』判断）
+    pickBestMainMoveLv5(engine, pIdx, knownOppColors, remainingColors, customW) {
+      const w = customW || N.Lv5Meta.getWeights();
       const s = engine.state;
       const p = s.players[pIdx];
-      const opp = s.players[1 - pIdx];
+      const oppIdx = 1 - pIdx;
+      const opp = s.players[oppIdx];
+      const myTotalP = p.field.reduce((acc, c) => acc + engine.getEffectivePower(pIdx, c), 0);
+      const oppTotalP = opp.field.reduce((acc, c) => acc + engine.getEffectivePower(oppIdx, c), 0);
+
       const pool = [
         ...(p.setCard ? [{ inst: p.setCard, source: 'set' }] : []),
         ...p.hand.map((inst) => ({ inst, source: 'hand' }))
@@ -1202,11 +1227,14 @@
         let prio = 0;
         const effs = N.parseEffectCode(c.effectCode || '');
         if (c.type === 'LIVER') {
-          // 大型多色（Lv3〜5・3色以上）の5枚補充効率を高く評価！
           const colCount = (c.colors || []).length;
-          prio = 55 + c.lv * 16 + colCount * 16 + (c.power || 0) / 350;
-          if (p.field.length < N.RULES.FIELD_LIMIT) prio += 28;
-          if ((c.colors || []).some((col) => knownOppColors.has(col))) prio += 46;
+          prio =
+            55 +
+            c.lv * (w.lvWeight !== undefined ? w.lvWeight : 16) +
+            colCount * (w.colorCountWeight !== undefined ? w.colorCountWeight : 16) +
+            (c.power || 0) * (w.powerDeployWeight !== undefined ? w.powerDeployWeight : 0.0029);
+          if (p.field.length < N.RULES.FIELD_LIMIT) prio += w.boardFillBonus !== undefined ? w.boardFillBonus : 28;
+          if ((c.colors || []).some((col) => knownOppColors.has(col))) prio += w.knownColorDeployBonus !== undefined ? w.knownColorDeployBonus : 46;
           if (effs.some((e) => e.timing === 'ON_PLAY' && (e.action === 'REVEAL_OPP_COLOR' || e.action === 'DRAW' || e.action === 'SP_CALL'))) prio += 32;
           if (effs.some((e) => e.timing === 'INTERRUPT_ATTACK' || e.timing === 'INTERRUPT_COLOR_CALL' || e.action === 'BLOCKER')) prio += 24;
           if (plan.fieldCostPower > 0) prio -= plan.fieldCostPower / 140;
@@ -1217,9 +1245,26 @@
         } else if (c.type === 'STAGE') {
           prio = p.stage ? -60 : 72 - c.lv * 10;
         } else if (c.type === 'EVENT') {
-          prio = 62 - c.lv * 24;
-          if (effs.some((e) => e.action === 'REVEAL_OPP_COLOR' || e.action === 'DRAW')) prio += 36;
-          if (effs.some((e) => e.action.includes('ENEMY')) && opp.field.length === 0) prio -= 60;
+          const evPen = w.eventCostPenalty !== undefined ? w.eventCostPenalty : 24;
+          prio = 62 - c.lv * evPen;
+          const isWipe = effs.some((e) => e.action === 'DESTROY_ALL_LIVERS');
+          const isOppWipe = effs.some((e) => e.action === 'DESTROY_ALL_ENEMIES' || (e.action === 'SEND_ENEMY_TO_LOG' && parseInt(e.args[1], 10) >= 2));
+          if (isWipe) {
+            const wipeDiff = w.boardWipeDiff !== undefined ? w.boardWipeDiff : 2;
+            const behindBoard = opp.field.length >= p.field.length + wipeDiff || (opp.field.length >= 2 && oppTotalP >= myTotalP + 8000);
+            if (behindBoard) prio += w.boardWipeBonus !== undefined ? w.boardWipeBonus : 175;
+            else prio -= 140;
+          } else if (isOppWipe) {
+            if (opp.field.length >= 2) prio += (w.boardWipeBonus !== undefined ? w.boardWipeBonus : 175) + 30;
+            else prio -= 90;
+          } else {
+            if (effs.some((e) => e.action === 'REVEAL_OPP_COLOR' || e.action === 'DRAW' || e.action === 'PEEK_TOP_DEPLOY')) prio += 36;
+            if (effs.some((e) => e.action === 'DEBUFF_ENEMY_KILL' || e.action === 'SEND_ENEMY_TO_SET' || e.action === 'SEND_ENEMY_LV_TO_LOG' || e.action === 'SEND_ENEMY_TO_LOG' || e.action === 'BOUNCE_ENEMY_LV')) {
+              prio += opp.field.length > 0 ? 48 : -70;
+            } else if (effs.some((e) => e.action.includes('ENEMY')) && opp.field.length === 0) {
+              prio -= 60;
+            }
+          }
         }
         if (source === 'set') prio += 16;
         if (prio > bestPriority) {
@@ -1230,8 +1275,10 @@
       return best;
     },
 
-    // Lv5アクション選択（実験①＆④反映：虹4枚スイッチ戦略＋SPコール優先＋0%でも積極めくり）
-    pickBestActionMoveLv5(engine, pIdx) {
+    // Lv5アクション選択（実験①＆④反映：虹枚数閾値スイッチ戦略＋SPコール優先＋0%でも積極めくり）
+    pickBestActionMoveLv5(engine, pIdx, customW) {
+      const w = customW || N.Lv5Meta.getWeights();
+      const switchTh = w.switchRainbowThreshold !== undefined ? Math.round(w.switchRainbowThreshold) : 4;
       const s = engine.state;
       const p = s.players[pIdx];
       const oppIdx = 1 - pIdx;
@@ -1297,8 +1344,8 @@
       const spAttack = findAttack(true);
       if (spAttack) return spAttack;
 
-      // 実験①の黄金律：序盤（相手虹0〜3枚）は盤面除去優先 → 4枚以上は色取り優先へ自動スイッチ！
-      if (opp.rainbowArea.length < 4) {
+      // 学習済み虹閾値で「序盤盤面除去優先 → 終盤色優先」へ自動スイッチ！
+      if (opp.rainbowArea.length < switchTh) {
         return findAttack(false) || findKnownCall() || findHiddenCall();
       }
       return findKnownCall() || findHiddenCall() || findAttack(false);
@@ -1307,6 +1354,7 @@
     evaluateActionLv5PIMC(engine, pIdx, move, w) {
       const s = engine.state;
       const opp = s.players[1 - pIdx];
+      const switchTh = w.switchRainbowThreshold !== undefined ? Math.round(w.switchRainbowThreshold) : 4;
       const remaining = this.getRemainingHiddenColors(s, pIdx);
       const sampleCount = move.type === 'COLOR_CALL' && !move.deterministic ? Math.min(remaining.length || 1, 7) : 1;
       let total = 0;
@@ -1332,10 +1380,9 @@
           else this.stepLv5Fast(sim, pIdx, w);
           guard++;
         }
-        // 序盤（虹0〜3枚）の盤面除去ボーナスを反映
         let val = this.evaluateState(sim, pIdx, w);
-        if (opp.rainbowArea.length < 4 && move.type === 'ATTACK') val += 24;
-        if (opp.rainbowArea.length >= 4 && move.type === 'COLOR_CALL') val += 22;
+        if (opp.rainbowArea.length < switchTh && move.type === 'ATTACK') val += w.earlyAttackBonus !== undefined ? w.earlyAttackBonus : 24;
+        if (opp.rainbowArea.length >= switchTh && move.type === 'COLOR_CALL') val += w.lateColorBonus !== undefined ? w.lateColorBonus : 22;
         total += val;
       }
 
