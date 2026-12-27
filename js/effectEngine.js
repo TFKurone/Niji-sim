@@ -238,11 +238,19 @@
           } else if (eff.action === 'BUFF_SELF' && targetInstance && inst.uid === targetInstance.uid) {
             bonus += val;
           } else if (eff.action === 'BUFF_SELF_COND_ALLY_LV3' && targetInstance && inst.uid === targetInstance.uid) {
-            if (p.field.some((c) => c.card.lv >= 3)) bonus += val;
+            const tm = (inst.card.effectText || '').match(/#([^\s「」『』、。]+?)(?=を持つ|か#|を|の|\s|$)/);
+            const reqTag = eff.args[1] || (tm ? `#${tm[1]}` : '');
+            if (p.field.some((c) => c.card.lv >= 3 && (!reqTag || matchesFilter(c.card, reqTag)))) bonus += val;
           } else if (eff.action === 'BUFF_OTHER_ALLIES_OWN_TURN' && targetInstance && inst.uid !== targetInstance.uid) {
             if (state.activePlayer === playerIndex) bonus += val;
           } else if (eff.action === 'BUFF_OTHER_ALLIES_OPP_TURN_RESTED' && targetInstance && inst.uid !== targetInstance.uid) {
-            if (state.activePlayer !== playerIndex && inst.rested) bonus += val;
+            const tm = (inst.card.effectText || '').match(/#([^\s「」『』、。]+?)(?=を持つ|か#|を|の|\s|$)/);
+            const reqTag = eff.args[1] || (tm ? `#${tm[1]}` : '');
+            const exclMatch = (inst.card.effectText || '').match(/「([^」]+)」以外/);
+            const exclName = exclMatch ? exclMatch[1] : '';
+            const nameOk = !exclName || !targetInstance.card.name.includes(exclName);
+            const tagOk = !reqTag || matchesFilter(targetInstance.card, reqTag);
+            if (state.activePlayer !== playerIndex && inst.rested && nameOk && tagOk) bonus += val;
           }
         });
       };
@@ -305,8 +313,23 @@
       if (eff.timingParam === 'ONCE' && srcInst && srcInst.activatedThisTurn) {
         return;
       }
-      // 条件チェック（満たさなければスキップ）
+      // 条件チェック（満たさなければスキップ。ただし「それ以外の場合〜」分岐があるカードは実行）
       if (!checkCondition(engine, pIdx, srcInst, eff.condition, item.extra)) {
+        const txt = (item.sourceCard && item.sourceCard.effectText) || '';
+        if (eff.condition.toUpperCase() === 'SAME_LV3' && txt.includes('それ以外の場合、相手のカラーカード1枚を表にする')) {
+          const hidden = opp.colorLine.filter((slot) => !slot.faceUp);
+          if (hidden.length > 0) {
+            const sl = hidden[0];
+            sl.faceUp = true;
+            const colInfo = N.COLORS[sl.color];
+            engine.addLog(`✨ [${player.name}] ${item.sourceName} の効果（不成立分岐）: 相手のカラーカードを表にした（【${colInfo ? colInfo.name : sl.color}】）！`);
+            if (oppIdx !== state.activePlayer) {
+              N.EffectEngine.enqueueAndRun(engine, oppIdx, opp.channel, 'TRIGGER', { color: sl.color });
+              if (opp.stage) N.EffectEngine.enqueueAndRun(engine, oppIdx, opp.stage, 'TRIGGER', { color: sl.color });
+              opp.field.forEach((f) => N.EffectEngine.enqueueAndRun(engine, oppIdx, f, 'TRIGGER', { color: sl.color }));
+            }
+          }
+        }
         return;
       }
       if (eff.timingParam === 'ONCE' && srcInst) {
@@ -359,20 +382,21 @@
         case 'SP_CALL': {
           const caller = srcInst || (item.extra && player.field.find((c) => c.uid === item.extra.actorUid));
           if (!caller) break;
-          const hidden = opp.colorLine.filter((s) => !s.faceUp);
-          const pool = hidden.length > 0 ? hidden : opp.colorLine;
+          // テキストに「裏のカラーカード」とある場合のみ裏限定（4発の弾丸・葛葉040）、それ以外は表裏どちらでも選択可
+          const hiddenOnly = Boolean(item.sourceCard && (item.sourceCard.effectText || '').includes('裏のカラーカード'));
+          const pool = hiddenOnly ? opp.colorLine.filter((s) => !s.faceUp) : opp.colorLine;
           if (pool.length === 0) break;
           if (isCpu || pool.length === 1) {
-            engine.executeSpCall(pIdx, caller, pool[0].uid);
+            engine.executeSpCall(pIdx, caller, pool.length === 1 ? pool[0].uid : null, hiddenOnly);
           } else {
             state.pendingChoice = {
               type: 'SELECT_CARD',
               playerIndex: pIdx,
-              title: `${item.sourceName}: SPコールする相手のカラーカードを選択`,
-              options: pool.map((sl) => ({ uid: sl.uid, card: null, label: `相手のカラーライン #${opp.colorLine.indexOf(sl) + 1}${sl.faceUp ? ` (${N.COLORS[sl.color]?.name})` : ' (裏)'}` })),
+              title: `${item.sourceName}: SPコールする相手の${hiddenOnly ? '裏向き' : ''}カラーカードを選択`,
+              options: pool.map((sl) => ({ uid: sl.uid, card: null, label: `相手のカラーライン #${opp.colorLine.indexOf(sl) + 1}${sl.faceUp ? ` (${N.COLORS[sl.color]?.name}・表)` : ' (裏)'}` })),
               count: 1,
               onResolve: (uids) => {
-                if (uids[0]) engine.executeSpCall(pIdx, caller, uids[0]);
+                if (uids[0]) engine.executeSpCall(pIdx, caller, uids[0], hiddenOnly);
               }
             };
           }
@@ -398,31 +422,64 @@
 
         case 'DRAW_PUT_TOP': {
           const n = Math.max(1, numArg);
+          const allowBottom = Boolean(item.sourceCard && (item.sourceCard.effectText || '').includes('デッキの上か下に置く'));
           const drawn = engine.drawCards(pIdx, n, true);
           if (state.phase === 'GAME_OVER' || player.hand.length === 0) break;
           const putCount = Math.min(n, player.hand.length);
           if (isCpu) {
+            // 手品の準備など上下選択可の場合は不要札をデッキ下へ、通常は上へ
+            const chosen = [];
             for (let i = 0; i < putCount; i++) {
               const card = player.hand.pop();
-              if (card) player.deck.unshift(card);
+              if (card) chosen.push(card);
             }
-            engine.addLog(`${logPrefix}${drawn}枚引き、手札${putCount}枚をデッキの上に置いた。`);
+            if (allowBottom) {
+              player.deck.push(...chosen);
+              engine.addLog(`${logPrefix}${drawn}枚引き、手札${putCount}枚をデッキの下に置いた。`);
+            } else {
+              chosen.forEach((c) => player.deck.unshift(c));
+              engine.addLog(`${logPrefix}${drawn}枚引き、手札${putCount}枚をデッキの上に置いた。`);
+            }
           } else {
             state.pendingChoice = {
               type: 'SELECT_CARD',
               playerIndex: pIdx,
-              title: `${item.sourceName}: デッキの上に置く手札を${putCount}枚選択`,
+              title: `${item.sourceName}: デッキの${allowBottom ? '上か下' : '上'}に置く手札を${putCount}枚選択`,
               options: player.hand.map((c) => ({ uid: c.uid, card: c.card, label: `${c.card.name} (Lv${c.card.lv})` })),
               count: putCount,
               onResolve: (uids) => {
+                const moved = [];
                 uids.forEach((uid) => {
                   const idx = player.hand.findIndex((c) => c.uid === uid);
                   if (idx >= 0) {
                     const [c] = player.hand.splice(idx, 1);
-                    player.deck.unshift(c);
+                    moved.push(c);
                   }
                 });
-                engine.addLog(`${logPrefix}${drawn}枚引き、手札${uids.length}枚をデッキの上に置いた。`);
+                if (allowBottom && moved.length > 0) {
+                  state.pendingChoice = {
+                    type: 'SELECT_CARD',
+                    playerIndex: pIdx,
+                    title: `${item.sourceName}: 選んだ${moved.length}枚の置き先を選択`,
+                    options: [
+                      { uid: '__TOP__', card: null, label: '⬆ デッキの上に置く' },
+                      { uid: '__BOTTOM__', card: null, label: '⬇ デッキの下に置く' }
+                    ],
+                    count: 1,
+                    onResolve: (dir) => {
+                      if (dir && dir[0] === '__BOTTOM__') {
+                        player.deck.push(...moved);
+                        engine.addLog(`${logPrefix}${drawn}枚引き、手札${moved.length}枚をデッキの下に置いた。`);
+                      } else {
+                        moved.forEach((c) => player.deck.unshift(c));
+                        engine.addLog(`${logPrefix}${drawn}枚引き、手札${moved.length}枚をデッキの上に置いた。`);
+                      }
+                    }
+                  };
+                } else {
+                  moved.forEach((c) => player.deck.unshift(c));
+                  engine.addLog(`${logPrefix}${drawn}枚引き、手札${moved.length}枚をデッキの上に置いた。`);
+                }
               }
             };
           }
@@ -598,12 +655,20 @@
 
         case 'STAND_ALLY': {
           const filter = eff.args[1] || '';
-          const candidates = player.field.filter((c) => c.rested && c.uid !== item.sourceUid && matchesFilter(c.card, filter));
-          const fallback = candidates.length > 0 ? candidates : player.field.filter((c) => c.rested);
-          if (fallback.length === 0) break;
-          const n = Math.min(Math.max(1, numArg), fallback.length);
-          if (fallback.length <= n || isCpu) {
-            fallback.slice(0, n).forEach((t) => {
+          const txt = (item.sourceCard && item.sourceCard.effectText) || '';
+          const exclMatch = txt.match(/「([^」]+)」以外/);
+          const exclName = exclMatch ? exclMatch[1] : '';
+          // フォールバック禁止：フィルタ条件・同名除外を厳密に満たす味方ヨコライバーのみ対象
+          const candidates = player.field.filter((c) => {
+            if (!c.rested || c.uid === item.sourceUid) return false;
+            if (exclName && c.card.name.includes(exclName)) return false;
+            if (filter && !matchesFilter(c.card, filter)) return false;
+            return true;
+          });
+          if (candidates.length === 0) break;
+          const n = Math.min(Math.max(1, numArg), candidates.length);
+          if (candidates.length <= n || isCpu) {
+            candidates.slice(0, n).forEach((t) => {
               t.rested = false;
               engine.addLog(`${logPrefix}${t.card.name} をタテ向きにした。`);
               N.EffectEngine.enqueueAndRun(engine, pIdx, t, 'ON_STAND');
@@ -613,7 +678,7 @@
               type: 'SELECT_CARD',
               playerIndex: pIdx,
               title: `${item.sourceName}: タテにする味方ライバーを${n}体選択`,
-              options: fallback.map((c) => ({ uid: c.uid, card: c.card, label: `${c.card.name} (Lv${c.card.lv})` })),
+              options: candidates.map((c) => ({ uid: c.uid, card: c.card, label: `${c.card.name} (Lv${c.card.lv})` })),
               count: n,
               onResolve: (uids) => {
                 uids.forEach((uid) => {
@@ -668,8 +733,17 @@
         case 'LOCK_COLOR_CALL':
         case 'LOCK_ALL_ACTIONS':
         case 'LOCK_BLOCKER': {
-          if (opp.field.length === 0) break;
-          const n = Math.min(Math.max(1, numArg), opp.field.length);
+          const txt = (item.sourceCard && item.sourceCard.effectText) || '';
+          const notColorMatch = txt.match(/\(([ROYGBIV])\)の色を持たない/);
+          const exclColor = notColorMatch ? notColorMatch[1] : '';
+          const lockPool = opp.field.filter((c) => {
+            if (!exclColor) return true;
+            const cols = c.tempAllColors ? N.COLOR_ORDER : c.card.colors || [];
+            return !cols.includes(exclColor);
+          });
+          if (lockPool.length === 0) break;
+          const n = Math.min(Math.max(1, numArg), lockPool.length);
+          const lockBlockerToo = eff.action === 'LOCK_ALL_ACTIONS' && txt.includes('ブロッカー');
           const applyLock = (t) => {
             if (eff.action === 'LOCK_COLOR_CALL') {
               t.cantColorCall = true;
@@ -680,19 +754,19 @@
             } else {
               t.cantAttack = true;
               t.cantColorCall = true;
-              t.cantBlock = true;
-              engine.addLog(`${logPrefix}このターン中、相手の ${t.card.name} は攻撃・カラーコール・ブロッカー不可！`);
+              if (lockBlockerToo) t.cantBlock = true;
+              engine.addLog(`${logPrefix}このターン中、相手の ${t.card.name} は攻撃・カラーコール${lockBlockerToo ? '・ブロッカー' : ''}不可！`);
             }
           };
-          if (opp.field.length <= n || isCpu) {
-            const sorted = [...opp.field].sort((a, b) => (a.rested ? 1 : 0) - (b.rested ? 1 : 0) || engine.getEffectivePower(oppIdx, b) - engine.getEffectivePower(oppIdx, a));
+          if (lockPool.length <= n || isCpu) {
+            const sorted = [...lockPool].sort((a, b) => (a.rested ? 1 : 0) - (b.rested ? 1 : 0) || engine.getEffectivePower(oppIdx, b) - engine.getEffectivePower(oppIdx, a));
             sorted.slice(0, n).forEach(applyLock);
           } else {
             state.pendingChoice = {
               type: 'SELECT_CARD',
               playerIndex: pIdx,
               title: `${item.sourceName}: 行動を制限する相手ライバーを選択`,
-              options: opp.field.map((c) => ({ uid: c.uid, card: c.card, label: `${c.card.name} (P:${engine.getEffectivePower(oppIdx, c)})` })),
+              options: lockPool.map((c) => ({ uid: c.uid, card: c.card, label: `${c.card.name} (P:${engine.getEffectivePower(oppIdx, c)})` })),
               count: n,
               onResolve: (uids) => {
                 uids.forEach((uid) => {
@@ -715,8 +789,7 @@
 
         case 'ALL_COLORS_ALLY': {
           const filter = eff.args[0] || '';
-          const cands = player.field.filter((c) => matchesFilter(c.card, filter));
-          const pool = cands.length > 0 ? cands : player.field;
+          const pool = player.field.filter((c) => matchesFilter(c.card, filter));
           if (pool.length === 0) break;
           if (pool.length === 1 || isCpu) {
             const pick = pool.find((c) => !c.rested) || pool[0];
@@ -752,7 +825,8 @@
         case 'SEND_ENEMY_TO_LOG': {
           const maxP = numArg > 0 ? numArg : Infinity;
           const cnt = Math.max(1, numArg2 || 1);
-          const candidates = opp.field.filter((c) => engine.getEffectivePower(oppIdx, c) <= maxP);
+          const restedOnly = Boolean(item.sourceCard && (item.sourceCard.effectText || '').includes('ヨコのライバー'));
+          const candidates = opp.field.filter((c) => engine.getEffectivePower(oppIdx, c) <= maxP && (!restedOnly || c.rested));
           if (candidates.length === 0) break;
           const pickCnt = Math.min(cnt, candidates.length);
           if (candidates.length <= pickCnt || isCpu) {
@@ -949,21 +1023,123 @@
           const n = Math.min(Math.max(1, numArg), player.deck.length);
           if (n === 0) break;
           const filter = eff.args[1] || '';
+          const txt = (item.sourceCard && item.sourceCard.effectText) || '';
           const topCards = player.deck.splice(0, n);
-          const validCards = filter ? topCards.filter((c) => matchesFilter(c.card, filter)) : topCards;
+
+          // 1) 社築 BP01-049：1枚手札・1枚ログ・残りデッキ上
+          if (txt.includes('1枚を手札に加え、1枚をログに置き、残りをデッキの上に置く')) {
+            const finishYashiro = (handUid) => {
+              const picked = topCards.find((c) => c.uid === handUid) || topCards[0];
+              const rest = topCards.filter((c) => c.uid !== picked.uid);
+              player.hand.push(picked);
+              if (rest.length >= 1) player.log.push(rest[0]);
+              if (rest.length >= 2) player.deck.unshift(...rest.slice(1));
+              engine.addLog(`${logPrefix}山札上${n}枚から ${picked.card.name} を手札に加え、${rest[0] ? rest[0].card.name + 'をログに置き、' : ''}残りをデッキの上に置いた。`);
+              engine.checkDeckOutVictory();
+            };
+            if (isCpu) {
+              finishYashiro(topCards[0].uid);
+            } else {
+              state.pendingChoice = {
+                type: 'SELECT_CARD',
+                playerIndex: pIdx,
+                title: `${item.sourceName}: 手札に加える1枚を選択（他1枚ログ・残りデッキ上）`,
+                options: topCards.map((c) => ({ uid: c.uid, card: c.card, label: `${c.card.name} (Lv${c.card.lv})` })),
+                count: 1,
+                onResolve: (uids) => finishYashiro(uids[0])
+              };
+            }
+            break;
+          }
+
+          // 2) 魔使マオ BP01-112：1枚手札・1枚デッキ上・残りデッキ下
+          if (txt.includes('1枚を手札に加え、1枚をデッキの上に置き、残りをデッキの下に置く')) {
+            const finishMao = (handUid) => {
+              const picked = topCards.find((c) => c.uid === handUid) || topCards[0];
+              const rest = topCards.filter((c) => c.uid !== picked.uid);
+              player.hand.push(picked);
+              if (rest.length >= 1) player.deck.unshift(rest[0]);
+              if (rest.length >= 2) player.deck.push(...rest.slice(1));
+              engine.addLog(`${logPrefix}山札上${n}枚から ${picked.card.name} を手札に加え、1枚をデッキの上、残りを下に置いた。`);
+              engine.checkDeckOutVictory();
+            };
+            if (isCpu) {
+              finishMao(topCards[0].uid);
+            } else {
+              state.pendingChoice = {
+                type: 'SELECT_CARD',
+                playerIndex: pIdx,
+                title: `${item.sourceName}: 手札に加える1枚を選択（他1枚デッキ上・残り下）`,
+                options: topCards.map((c) => ({ uid: c.uid, card: c.card, label: `${c.card.name} (Lv${c.card.lv})` })),
+                count: 1,
+                onResolve: (uids) => finishMao(uids[0])
+              };
+            }
+            break;
+          }
+
+          // 3) 掴み取るためのステージ BP01-119：残りをデッキの上＋その後手札1枚をデッキの上へ
+          const restToTop = txt.includes('残りを好きな順番でデッキの上に置く');
+          const thenPutHandTop = txt.includes('その後、自分の手札1枚をデッキの上に置く');
+          // 魔界ノりりむ BP01-079 の「イベントか『卯月コウ』のライバー」種別厳密判定
+          const isEventOrLiver = txt.includes('イベントか') && txt.includes('のライバー');
+          const validCards = filter
+            ? topCards.filter((c) => {
+                if (isEventOrLiver) {
+                  if (c.card.type === 'EVENT') return true;
+                  return c.card.type === 'LIVER' && matchesFilter(c.card, filter.replace(/EVENT\|?/g, ''));
+                }
+                return matchesFilter(c.card, filter);
+              })
+            : topCards;
+
+          const putBackRest = (restArr) => {
+            if (restToTop) player.deck.unshift(...restArr);
+            else player.deck.push(...restArr);
+          };
+          const handleHandPutTop = () => {
+            if (!thenPutHandTop || player.hand.length === 0) {
+              engine.checkDeckOutVictory();
+              return;
+            }
+            if (isCpu) {
+              const card = player.hand.pop();
+              if (card) player.deck.unshift(card);
+              engine.addLog(`${logPrefix}手札1枚をデッキの上に置いた。`);
+              engine.checkDeckOutVictory();
+            } else {
+              state.pendingChoice = {
+                type: 'SELECT_CARD',
+                playerIndex: pIdx,
+                title: `${item.sourceName}: デッキの上に置く手札を1枚選択`,
+                options: player.hand.map((c) => ({ uid: c.uid, card: c.card, label: `${c.card.name} (Lv${c.card.lv})` })),
+                count: 1,
+                onResolve: (hUids) => {
+                  const hIdx = player.hand.findIndex((c) => c.uid === hUids[0]);
+                  if (hIdx >= 0) {
+                    const [hc] = player.hand.splice(hIdx, 1);
+                    player.deck.unshift(hc);
+                    engine.addLog(`${logPrefix}手札から ${hc.card.name} をデッキの上に置いた。`);
+                  }
+                  engine.checkDeckOutVictory();
+                }
+              };
+            }
+          };
+
           if (validCards.length === 0) {
-            player.deck.push(...topCards);
-            engine.addLog(`${logPrefix}山札の上${n}枚に条件（${filter}）一致カードがなく、デッキの下へ置いた。`);
+            putBackRest(topCards);
+            engine.addLog(`${logPrefix}山札の上${n}枚に条件（${filter}）一致カードがなく、デッキの${restToTop ? '上' : '下'}へ置いた。`);
+            handleHandPutTop();
             break;
           }
           if (isCpu) {
             const pick = validCards[0];
-            topCards.forEach((c) => {
-              if (c.uid === pick.uid) player.hand.push(c);
-              else player.deck.push(c);
-            });
+            const rest = topCards.filter((c) => c.uid !== pick.uid);
+            player.hand.push(pick);
+            putBackRest(rest);
             engine.addLog(`${logPrefix}山札の上から${n}枚を見て1枚手札に加えた。`);
-            engine.checkDeckOutVictory();
+            handleHandPutTop();
           } else {
             state.pendingChoice = {
               type: 'SELECT_CARD',
@@ -973,15 +1149,17 @@
               count: 1,
               onResolve: (uids) => {
                 const pickedUid = uids[0];
+                const rest = [];
                 topCards.forEach((c) => {
                   if (c.uid === pickedUid) {
                     player.hand.push(c);
                     engine.addLog(`${logPrefix}${c.card.name} を手札に加えた。`);
                   } else {
-                    player.deck.push(c);
+                    rest.push(c);
                   }
                 });
-                engine.checkDeckOutVictory();
+                putBackRest(rest);
+                handleHandPutTop();
               }
             };
           }
@@ -1022,9 +1200,13 @@
         case 'PEEK_TOP_DEPLOY': {
           const n = Math.min(Math.max(1, numArg || 3), player.deck.length);
           const maxLv = numArg2 > 0 ? numArg2 : 99;
-          const filter = eff.args[2] || '';
+          const txt = (item.sourceCard && item.sourceCard.effectText) || '';
+          const textTagMatch = txt.match(/#([^\s「」『』、。]+?)(?=を持つ|か#|を|の|\s|$)/);
+          const filter = eff.args[2] || (textTagMatch ? `#${textTagMatch[1]}` : '');
           const srcTags = (item.sourceCard && item.sourceCard.tags) || [];
-          const requireSameTag = filter === 'SAME_TAG' || (item.sourceCard && (item.sourceCard.effectText || '').includes('同じ#'));
+          const requireSameTag = filter === 'SAME_TAG' || txt.includes('同じ#');
+          // テキストに「ヨコで登場」とある場合のみヨコ登場（夜見SD04-013）、それ以外はタテ登場（勝負師の祈り等）
+          const deployRested = txt.includes('ヨコで登場');
           if (n === 0) break;
           const topCards = player.deck.splice(0, n);
           const valid = topCards.filter((c) => {
@@ -1041,12 +1223,13 @@
           const doDeploy = (uid) => {
             topCards.forEach((c) => {
               if (c.uid === uid && player.field.length < N.RULES.FIELD_LIMIT) {
-                c.rested = true;
+                c.rested = deployRested;
                 c.playedThisTurn = true;
                 c.tempPower = 0;
                 player.field.push(c);
-                engine.addLog(`${logPrefix}山札から ${c.card.name} をヨコで登場させた！`);
+                engine.addLog(`${logPrefix}山札から ${c.card.name} を${deployRested ? 'ヨコ' : 'タテ'}で登場させた！`);
                 N.EffectEngine.enqueueAndRun(engine, pIdx, c, 'ON_PLAY');
+                engine.triggerAllyPlay(pIdx, c);
               } else {
                 player.deck.push(c);
               }
@@ -1059,7 +1242,7 @@
             state.pendingChoice = {
               type: 'SELECT_CARD',
               playerIndex: pIdx,
-              title: `${item.sourceName}: 山札の上${n}枚からヨコで登場させるLv${maxLv}以下ライバーを選択`,
+              title: `${item.sourceName}: 山札の上${n}枚から${deployRested ? 'ヨコ' : 'タテ'}で登場させるLv${maxLv}以下ライバーを選択`,
               options: valid.map((c) => ({ uid: c.uid, card: c.card, label: `${c.card.name} (Lv${c.card.lv}/P${c.card.power})` })),
               count: 1,
               onResolve: (uids) => doDeploy(uids[0])
@@ -1114,6 +1297,67 @@
         case 'REVEAL_OPP_COLOR': {
           const hidden = opp.colorLine.filter((slot) => !slot.faceUp);
           if (hidden.length === 0) break;
+          const txt = (item.sourceCard && item.sourceCard.effectText) || '';
+
+          // シェリン・バーガンディ BP01-011：色宣言→裏カラー1枚表→的中時タテ＆パワー+2000
+          if (txt.includes('色を1つ宣言し')) {
+            const resolveShellin = (declaredCol, slot) => {
+              if (!slot || slot.faceUp) return;
+              const decName = N.COLORS[declaredCol]?.name || declaredCol;
+              engine.addLog(`${logPrefix}色【${decName}】を宣言！`);
+              revealOppColorSlot(slot);
+              if (slot.color === declaredCol && srcInst) {
+                const wasRested = srcInst.rested;
+                srcInst.rested = false;
+                srcInst.tempPower += 2000;
+                engine.addLog(`${logPrefix}宣言的中！${srcInst.card.name} をタテにし、このターン中パワー +2000！`);
+                if (wasRested) N.EffectEngine.enqueueAndRun(engine, pIdx, srcInst, 'ON_STAND');
+              }
+            };
+            if (isCpu) {
+              // まだ表になっていない残り色のうち1色を宣言（覗き見済みなら的中させる）
+              const peeked = hidden.find((sl) => sl.peekedBy && sl.peekedBy[pIdx]);
+              if (peeked) {
+                resolveShellin(peeked.color, peeked);
+              } else {
+                const knownColors = new Set([
+                  ...opp.rainbowArea.map((s) => s.color),
+                  ...opp.colorLine.filter((s) => s.faceUp).map((s) => s.color)
+                ]);
+                const unknownColors = N.COLOR_ORDER.filter((c) => !knownColors.has(c));
+                const guess = unknownColors[0] || N.COLOR_ORDER[0];
+                resolveShellin(guess, hidden[0]);
+              }
+            } else {
+              state.pendingChoice = {
+                type: 'SELECT_CARD',
+                playerIndex: pIdx,
+                title: `${item.sourceName}: 宣言する色を1つ選択`,
+                options: N.COLOR_ORDER.map((col) => ({ uid: col, card: null, label: `🎨 ${N.COLORS[col]?.name || col}` })),
+                count: 1,
+                onResolve: (colUids) => {
+                  const declared = colUids[0] || N.COLOR_ORDER[0];
+                  if (hidden.length === 1) {
+                    resolveShellin(declared, hidden[0]);
+                  } else {
+                    state.pendingChoice = {
+                      type: 'SELECT_CARD',
+                      playerIndex: pIdx,
+                      title: `${item.sourceName}: 表向きにする相手の裏カラーを1枚選択（宣言: ${N.COLORS[declared]?.name}）`,
+                      options: hidden.map((slot) => ({ uid: slot.uid, card: null, label: `相手のカラーライン #${opp.colorLine.indexOf(slot) + 1}` })),
+                      count: 1,
+                      onResolve: (sUids) => {
+                        const sl = opp.colorLine.find((s) => s.uid === sUids[0]);
+                        if (sl) resolveShellin(declared, sl);
+                      }
+                    };
+                  }
+                }
+              };
+            }
+            break;
+          }
+
           const n = Math.min(Math.max(1, numArg), hidden.length);
           if (hidden.length <= n || isCpu) {
             hidden.slice(0, n).forEach(revealOppColorSlot);
@@ -1173,6 +1417,61 @@
           const maxLv = eff.args[0] !== undefined ? parseInt(eff.args[0], 10) : 99;
           const filter = eff.args[1] || '';
           const rested = eff.action === 'DEPLOY_FROM_LOG_RESTED';
+          const txt = (item.sourceCard && item.sourceCard.effectText) || '';
+
+          // 月夜にかかる魔法 BP01-028：合計Lv4以下になるように「でびでび・でびる」と「鷹宮リオン」1枚ずつまで登場
+          if (txt.includes('Lvの合計が4以下になるように')) {
+            const debis = player.log.filter((c) => c.card.type === 'LIVER' && c.card.lv <= maxLv && c.card.name.includes('でびでび・でびる'));
+            const rions = player.log.filter((c) => c.card.type === 'LIVER' && c.card.lv <= maxLv && c.card.name.includes('鷹宮リオン'));
+            const pairs = [];
+            debis.forEach((d) => {
+              pairs.push([d]);
+              rions.forEach((r) => {
+                if (d.card.lv + r.card.lv <= maxLv) pairs.push([d, r]);
+              });
+            });
+            rions.forEach((r) => pairs.push([r]));
+            if (pairs.length === 0 || player.field.length >= N.RULES.FIELD_LIMIT) break;
+            const deployPair = (list) => {
+              list.forEach((card) => {
+                if (player.field.length >= N.RULES.FIELD_LIMIT) return;
+                player.log = player.log.filter((c) => c.uid !== card.uid);
+                card.rested = false;
+                card.playedThisTurn = true;
+                card.tempPower = 0;
+                player.field.push(card);
+                engine.addLog(`${logPrefix}ログから ${card.card.name}（Lv${card.card.lv}）を登場させた！`);
+                N.EffectEngine.enqueueAndRun(engine, pIdx, card, 'ON_PLAY');
+                engine.triggerAllyPlay(pIdx, card);
+              });
+            };
+            if (isCpu || pairs.length === 1) {
+              const best = [...pairs].sort((a, b) => {
+                const pa = a.reduce((s, x) => s + (x.card.power || 0) + 1500, 0);
+                const pb = b.reduce((s, x) => s + (x.card.power || 0) + 1500, 0);
+                return pb - pa;
+              })[0];
+              deployPair(best);
+            } else {
+              state.pendingChoice = {
+                type: 'SELECT_CARD',
+                playerIndex: pIdx,
+                title: `${item.sourceName}: 合計Lv${maxLv}以下になるよう登場させる組み合わせを選択`,
+                options: pairs.map((pr, idx) => ({
+                  uid: `PAIR_${idx}`,
+                  card: pr[0].card,
+                  label: pr.map((x) => `${x.card.name}(Lv${x.card.lv})`).join(' ＋ ')
+                })),
+                count: 1,
+                onResolve: (uids) => {
+                  const idx = parseInt((uids[0] || '').replace('PAIR_', ''), 10);
+                  if (pairs[idx]) deployPair(pairs[idx]);
+                }
+              };
+            }
+            break;
+          }
+
           const candidates = player.log.filter((c) => c.card.type === 'LIVER' && c.card.lv <= maxLv && matchesFilter(c.card, filter));
           if (candidates.length === 0 || player.field.length >= N.RULES.FIELD_LIMIT) break;
           const deploy = (card) => {
@@ -1183,6 +1482,8 @@
             player.field.push(card);
             engine.addLog(`${logPrefix}ログから ${card.card.name} を${rested ? 'ヨコ' : 'タテ'}で登場させた！`);
             N.EffectEngine.enqueueAndRun(engine, pIdx, card, 'ON_PLAY');
+            engine.triggerAllyPlay(pIdx, card);
+            engine.triggerAllyPlay(pIdx, card);
           };
           if (isCpu || candidates.length === 1) {
             deploy(candidates[candidates.length - 1]);
@@ -1215,6 +1516,7 @@
             player.field.push(card);
             engine.addLog(`${logPrefix}手札から ${card.card.name} を${rested ? 'ヨコ' : 'タテ'}で登場させた！`);
             N.EffectEngine.enqueueAndRun(engine, pIdx, card, 'ON_PLAY');
+            engine.triggerAllyPlay(pIdx, card);
           };
           if (isCpu || candidates.length === 1) {
             deploy(candidates[0]);
@@ -1251,6 +1553,7 @@
             player.field.push(card);
             engine.addLog(`${logPrefix}山札から ${card.card.name} を登場させ、山札をシャッフルした！`);
             N.EffectEngine.enqueueAndRun(engine, pIdx, card, 'ON_PLAY');
+            engine.triggerAllyPlay(pIdx, card);
             engine.checkDeckOutVictory();
           };
           if (isCpu || candidates.length === 1) {
@@ -1302,6 +1605,7 @@
 
         case 'MILL_CAST_EVENT': {
           const tag = eff.args[0] || '';
+          const txt = (item.sourceCard && item.sourceCard.effectText) || '';
           if (player.deck.length === 0) break;
           engine.shuffleArray(player.deck);
           const top = player.deck.shift();
@@ -1310,6 +1614,24 @@
           if (top.card.type === 'EVENT' && matchesFilter(top.card, tag)) {
             engine.addLog(`${logPrefix}条件一致！イベント ${top.card.name} を無料発動！`);
             N.EffectEngine.enqueueAndRun(engine, pIdx, top, 'ON_EVENT');
+          } else if (txt.includes('「椎名唯華」のライバーの場合、登場させる') && top.card.type === 'LIVER' && top.card.name.includes('椎名唯華') && player.field.length < N.RULES.FIELD_LIMIT) {
+            // 霊の導き BP01-055：椎名唯華のライバーなら登場
+            player.log.pop();
+            top.rested = false;
+            top.playedThisTurn = true;
+            top.tempPower = 0;
+            player.field.push(top);
+            engine.addLog(`${logPrefix}「椎名唯華」のライバーがめくれたためそのまま登場させた！`);
+            N.EffectEngine.enqueueAndRun(engine, pIdx, top, 'ON_PLAY');
+            engine.triggerAllyPlay(pIdx, top);
+          } else if (txt.includes('「霊の導き」のイベント1枚を手札に加えてもよい')) {
+            // 椎名唯華 Lv5 BP01-043：それ以外の場合、ログの「霊の導き」1枚を手札回収
+            const guideIdx = player.log.findIndex((c) => c.card.type === 'EVENT' && c.card.name.includes('霊の導き'));
+            if (guideIdx >= 0) {
+              const [guide] = player.log.splice(guideIdx, 1);
+              player.hand.push(guide);
+              engine.addLog(`${logPrefix}不成立分岐：ログから ${guide.card.name} を手札に加えた！`);
+            }
           }
           engine.checkDeckOutVictory();
           break;
@@ -1333,6 +1655,7 @@
             player.field.push(top);
             engine.addLog(`${logPrefix}条件一致！${top.card.name} をそのまま登場させた！`);
             N.EffectEngine.enqueueAndRun(engine, pIdx, top, 'ON_PLAY');
+            engine.triggerAllyPlay(pIdx, top);
           }
           engine.checkDeckOutVictory();
           break;
@@ -1363,6 +1686,7 @@
               player.field.push(rev);
               engine.addLog(`${logPrefix}ログから ${rev.card.name} を登場させた！`);
               N.EffectEngine.enqueueAndRun(engine, pIdx, rev, 'ON_PLAY');
+              engine.triggerAllyPlay(pIdx, rev);
             }
           }
           engine.checkDeckOutVictory();
@@ -1473,7 +1797,9 @@
 
         case 'SEARCH_TAG': {
           const query = (eff.args[0] || '').trim();
-          const candidates = player.deck.filter((c) => matchesFilter(c.card, query));
+          const txt = (item.sourceCard && item.sourceCard.effectText) || '';
+          const stageOnly = txt.includes('のステージ');
+          const candidates = player.deck.filter((c) => matchesFilter(c.card, query) && (!stageOnly || c.card.type === 'STAGE'));
           if (candidates.length === 0) {
             engine.shuffleArray(player.deck);
             break;
@@ -1574,6 +1900,7 @@
             player.field.push(rev);
             engine.addLog(`${logPrefix}ログの ${rev.card.name} をヨコで登場させた！`);
             N.EffectEngine.enqueueAndRun(engine, pIdx, rev, 'ON_PLAY');
+            engine.triggerAllyPlay(pIdx, rev);
           }
           break;
         }
@@ -1606,6 +1933,7 @@
               player.field.push(rev);
               engine.addLog(`${logPrefix}下のカードが${need}枚到達！ログから ${rev.card.name} をヨコで登場！`);
               N.EffectEngine.enqueueAndRun(engine, pIdx, rev, 'ON_PLAY');
+              engine.triggerAllyPlay(pIdx, rev);
             }
           }
           break;
@@ -1626,6 +1954,7 @@
             player.field.push(sc);
             engine.addLog(`${logPrefix}セットエリアから ${sc.card.name} を${rested ? 'ヨコ' : 'タテ'}で登場させた！`);
             N.EffectEngine.enqueueAndRun(engine, pIdx, sc, 'ON_PLAY');
+            engine.triggerAllyPlay(pIdx, sc);
           }
           break;
         }
@@ -1662,6 +1991,7 @@
             player.field.push(card);
             engine.addLog(`${logPrefix}手札から ${card.card.name} を登場させた！`);
             N.EffectEngine.enqueueAndRun(engine, pIdx, card, 'ON_PLAY');
+            engine.triggerAllyPlay(pIdx, card);
           };
           if (isCpu || cands.length === 1) {
             const best = [...cands].sort((a, b) => b.card.lv - a.card.lv || (b.card.power || 0) - (a.card.power || 0))[0];
@@ -1698,6 +2028,7 @@
             player.field.push(card);
             engine.addLog(`${logPrefix}ログから ${card.card.name} を${rested ? 'ヨコ' : 'タテ'}で登場させた！`);
             N.EffectEngine.enqueueAndRun(engine, pIdx, card, 'ON_PLAY');
+            engine.triggerAllyPlay(pIdx, card);
           };
           if (isCpu || cands.length === 1) {
             deploy(cands[cands.length - 1]);
@@ -1844,6 +2175,7 @@
             player.field.push(pick);
             engine.addLog(`${logPrefix}${n}枚引き、手札から ${pick.card.name} を登場させた！`);
             N.EffectEngine.enqueueAndRun(engine, pIdx, pick, 'ON_PLAY');
+            engine.triggerAllyPlay(pIdx, pick);
           }
           break;
         }
@@ -1872,6 +2204,7 @@
                 player.field.push(c);
                 engine.addLog(`${logPrefix}山札上${n}枚から ${c.card.name} をヨコで登場させた！`);
                 N.EffectEngine.enqueueAndRun(engine, pIdx, c, 'ON_PLAY');
+                engine.triggerAllyPlay(pIdx, c);
               } else {
                 player.deck.push(c);
               }
@@ -1914,12 +2247,12 @@
         }
 
         case 'REVEAL_AND_ALL_COLORS': {
-          // 相手カラー1枚表＆味方1体全7色付与（イブラヒム BP01-038）
+          // 相手カラー1枚表＆条件に合う味方1体全7色付与（イブラヒム BP01-038）
           const filter = eff.args[0] || '';
           const hidden = opp.colorLine.find((s) => !s.faceUp);
           if (hidden) revealOppColorSlot(hidden);
           const cands = player.field.filter((c) => matchesFilter(c.card, filter));
-          const target = cands.find((c) => !c.rested) || cands[0] || player.field[0];
+          const target = cands.find((c) => !c.rested) || cands[0];
           if (target) {
             target.tempAllColors = true;
             engine.addLog(`${logPrefix}${target.card.name} はこのターン中すべての色（7色）を得た！`);
@@ -1955,6 +2288,7 @@
             player.field.push(sc);
             engine.addLog(`${logPrefix}セットエリアから ${sc.card.name} を${rested ? 'ヨコ' : 'タテ'}で登場させた！`);
             N.EffectEngine.enqueueAndRun(engine, pIdx, sc, 'ON_PLAY');
+            engine.triggerAllyPlay(pIdx, sc);
             break;
           }
           const hIdx = player.hand.findIndex((c) => c.card.type === 'LIVER' && c.card.lv <= maxLv && matchesFilter(c.card, filter));
@@ -1965,6 +2299,7 @@
             player.field.push(hc);
             engine.addLog(`${logPrefix}手札から ${hc.card.name} を${rested ? 'ヨコ' : 'タテ'}で登場させた！`);
             N.EffectEngine.enqueueAndRun(engine, pIdx, hc, 'ON_PLAY');
+            engine.triggerAllyPlay(pIdx, hc);
           }
           break;
         }

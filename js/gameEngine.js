@@ -263,20 +263,21 @@
       const p = s.players[pIdx];
       p.turnsTaken = (p.turnsTaken || 0) + 1;
 
-      // ターン開始時に使用済みフラグをリセット
+      // ターン開始時に使用済みフラグをリセット（両プレイヤーの「ターン1回／各ターン1度」も毎ターン初期化）
       s.colorCallCountThisTurn = 0;
       s.players.forEach((pl) => {
         pl.field.forEach((c) => {
           c.attackedThisTurn = false;
           c.replaceUsedThisTurn = false;
+          c.activatedThisTurn = false;
+          c.tempBattlePower = 0;
         });
+        if (pl.stage) pl.stage.activatedThisTurn = false;
+        if (pl.channel) pl.channel.activatedThisTurn = false;
       });
       p.field.forEach((c) => {
-        c.activatedThisTurn = false;
         c.playedThisTurn = false;
       });
-      if (p.stage) p.stage.activatedThisTurn = false;
-      if (p.channel) p.channel.activatedThisTurn = false;
 
       this.addLog(`━━━ ${this.getTurnDisplayLabel()}：${p.name} のターン ━━━`);
 
@@ -351,8 +352,9 @@
       if (!inst) return 0;
       const base = inst.card.power || 0;
       const temp = inst.tempPower || 0;
+      const battleTemp = inst.tempBattlePower || 0;
       const staticBonus = N.EffectEngine.calcStaticPowerBonus(this.state, pIdx, inst);
-      return base + temp + staticBonus;
+      return base + temp + battleTemp + staticBonus;
     }
 
     // 場から離れるときの状態リセット＆カードの下（3.11.4）をログ送りにするヘルパー
@@ -366,6 +368,7 @@
       inst.cantBlock = false;
       inst.effectDestroyImmune = false;
       inst.tempPower = 0;
+      inst.tempBattlePower = 0;
       inst.tempAllColors = false;
       inst.activatedThisTurn = false;
       inst.attackedThisTurn = false;
@@ -493,8 +496,7 @@
         const fIdx = p.field.findIndex((c) => c.uid === cuid);
         if (fIdx >= 0) {
           const [c] = p.field.splice(fIdx, 1);
-          c.rested = false;
-          c.tempPower = 0;
+          this.resetCardForZoneLeave(pIdx, c);
           p.log.push(c);
         }
       });
@@ -504,8 +506,7 @@
         const rIdx = p.field.findIndex((c) => c.uid === replaceFieldUid);
         if (rIdx >= 0) {
           const [old] = p.field.splice(rIdx, 1);
-          old.rested = false;
-          old.tempPower = 0;
+          this.resetCardForZoneLeave(pIdx, old);
           p.log.push(old);
           this.addLog(`♻ フィールド上限のため ${old.card.name} をログに送りました。`);
         }
@@ -688,8 +689,8 @@
           onCancelAttack();
         } else if (act.kind === 'BUFF_ATTACKED_ALLY') {
           act.inst.activatedThisTurn = true;
-          defender.tempPower += act.val;
-          this.addLog(`⚡ ${opp.name} が ${act.inst.card.name} の割り込み効果を発動！${defender.card.name} のパワー +${act.val}！`);
+          defender.tempBattlePower = (defender.tempBattlePower || 0) + act.val;
+          this.addLog(`⚡ ${opp.name} が ${act.inst.card.name} の割り込み効果を発動！このバトル中 ${defender.card.name} のパワー +${act.val}！`);
           onProceedBattle();
         }
       };
@@ -969,9 +970,15 @@
 
       const atkPower = this.getEffectivePower(pIdx, stillA);
       const defPower = this.getEffectivePower(oppIdx, stillD);
+      // 「このバトル中」のみ有効なバフをバトル判定後に確実リセット
+      const clearBattleBuffs = () => {
+        stillA.tempBattlePower = 0;
+        stillD.tempBattlePower = 0;
+      };
       this.addLog(`💥 パワー比較：${stillA.card.name} (${atkPower}) vs ${stillD.card.name} (${defPower})`);
 
       if (atkPower > defPower) {
+        clearBattleBuffs();
         this.tryDestroyReplaceIntercept(
           oppIdx,
           stillD,
@@ -997,13 +1004,16 @@
           }
         );
       } else if (defPower > atkPower) {
+        clearBattleBuffs();
         p.field = p.field.filter((c) => c.uid !== stillA.uid);
         this.resetCardForZoneLeave(pIdx, stillA);
         p.log.push(stillA);
         this.addLog(`🛡 ${stillD.card.name} が返り討ち！${stillA.card.name} はログ送り。`);
         N.EffectEngine.enqueueAndRun(this, oppIdx, stillD, 'ON_BATTLE_WIN');
+        this.triggerAllyBattleWin(oppIdx, stillD);
         N.EffectEngine.enqueueAndRun(this, pIdx, stillA, 'ON_DESTROYED_BATTLE', { winnerUid: stillD.uid });
       } else {
+        clearBattleBuffs();
         // 公式Q&A準拠：同点は双方ログ送り＆【バトル勝利時】は発動しない（防御側のみ相手攻撃身代わり判定あり）
         p.field = p.field.filter((c) => c.uid !== stillA.uid);
         this.resetCardForZoneLeave(pIdx, stillA);
@@ -1062,13 +1072,18 @@
     }
 
     // SPコール実行（総合ルール 10.3：ブロッカー等で中止不可、カラーコール関連効果は不発、めくれトリガーは発動）
-    executeSpCall(pIdx, callerInst, targetSlotUid) {
+    // hiddenOnly=true の効果（4発の弾丸・葛葉 BP01-040）は裏向きカラーカードのみ対象、それ以外は表裏どちらでも対象
+    executeSpCall(pIdx, callerInst, targetSlotUid, hiddenOnly = false) {
       const p = this.state.players[pIdx];
       const opp = this.state.players[1 - pIdx];
-      const candidates = opp.colorLine.filter((s) => !s.faceUp);
-      const pool = candidates.length > 0 ? candidates : opp.colorLine;
+      const pool = hiddenOnly ? opp.colorLine.filter((s) => !s.faceUp) : opp.colorLine;
       if (pool.length === 0) return false;
-      const slot = (targetSlotUid && opp.colorLine.find((s) => s.uid === targetSlotUid)) || pool[0];
+      const callerColors = callerInst.tempAllColors ? N.COLOR_ORDER : callerInst.card.colors || [];
+      let slot = targetSlotUid ? pool.find((s) => s.uid === targetSlotUid) : null;
+      if (!slot) {
+        // 自動選択時：表向きで色が一致するカードを最優先し、なければ裏向き、なければ先頭
+        slot = pool.find((s) => s.faceUp && callerColors.includes(s.color)) || pool.find((s) => !s.faceUp) || pool[0];
+      }
       const curIdx = opp.colorLine.findIndex((s) => s.uid === slot.uid);
       if (curIdx < 0) return false;
 
@@ -1076,7 +1091,6 @@
       slot.faceUp = true;
       const colInfo = N.COLORS[slot.color];
       const colName = colInfo ? colInfo.name : slot.color;
-      const callerColors = callerInst.tempAllColors ? N.COLOR_ORDER : callerInst.card.colors || [];
       const isMatch = callerColors.includes(slot.color);
 
       this.addLog(`🌟 ${p.name} の ${callerInst.card.name} が【SPコール】！（ブロッカー不可）→ 相手のカラーカードは【${colName}】！`);
@@ -1084,6 +1098,8 @@
         const [moved] = opp.colorLine.splice(curIdx, 1);
         opp.rainbowArea.push(moved);
         this.addLog(`🎉 SPコール成功！【${colName}】が相手のにじエリアへ（現在 ${opp.rainbowArea.length}/7色）！`);
+        this.checkRainbowVictory();
+        if (this.state.phase === 'GAME_OVER') return true;
       } else {
         this.addLog(`💨 SPコール不一致（表向きのままカラーラインに残ります）。`);
       }
@@ -1200,13 +1216,16 @@
           const [moved] = opp.colorLine.splice(curIdx, 1);
           opp.rainbowArea.push(moved);
           this.addLog(`🎉 カラーコール成功！【${colName}】が相手のにじエリアへ（現在 ${opp.rainbowArea.length}/7色）！`);
+          // 7色達成時は即勝利確定（後続誘発による山札切れ逆転を防止）
+          this.checkRainbowVictory();
+          if (this.state.phase === 'GAME_OVER') return;
           N.EffectEngine.enqueueAndRun(this, pIdx, caller, 'ON_COLOR_CALL_SUCCESS');
           this.triggerAllyColorCallSuccess(pIdx, caller);
         } else {
           this.addLog(`💨 色不一致で失敗（${caller.card.name} の色: ${callerColors.map((c) => N.COLORS[c]?.name || c).join('/') || 'なし'}）。カードは表向きのまま残ります。`);
         }
 
-        if (wasFaceDown) {
+        if (wasFaceDown && this.state.phase !== 'GAME_OVER') {
           N.EffectEngine.enqueueAndRun(this, 1 - pIdx, opp.channel, 'TRIGGER', { color: slot.color });
           if (opp.stage) N.EffectEngine.enqueueAndRun(this, 1 - pIdx, opp.stage, 'TRIGGER', { color: slot.color });
           opp.field.forEach((f) => N.EffectEngine.enqueueAndRun(this, 1 - pIdx, f, 'TRIGGER', { color: slot.color }));
@@ -1292,15 +1311,30 @@
     endTurn() {
       const s = this.state;
       const activeP = s.players[s.activePlayer];
-      // 【ターン終了時】効果を実行
+      // 【ターン終了時】効果をキューに積んで解決（選択モーダルが出た場合は解決完了後にターン交代）
+      s._pendingEndTurn = true;
       activeP.field.forEach((c) => N.EffectEngine.enqueueAndRun(this, s.activePlayer, c, 'ON_TURN_END'));
       if (activeP.stage) N.EffectEngine.enqueueAndRun(this, s.activePlayer, activeP.stage, 'ON_TURN_END');
       if (activeP.channel) N.EffectEngine.enqueueAndRun(this, s.activePlayer, activeP.channel, 'ON_TURN_END');
+
+      if (!s.pendingChoice && s.phase !== 'GAME_OVER') {
+        this.finishEndTurn();
+      } else {
+        this.emit();
+      }
+    }
+
+    // ターン終了時効果の解決完了後に実際のターン交代を実行
+    finishEndTurn() {
+      const s = this.state;
+      if (!s || !s._pendingEndTurn || s.phase === 'GAME_OVER') return;
+      s._pendingEndTurn = false;
 
       // ターン中の一時パワー修正・全色付与・行動制限を全リセット（総合ルール 5.7.2）
       s.players.forEach((p) => {
         p.field.forEach((c) => {
           c.tempPower = 0;
+          c.tempBattlePower = 0;
           c.tempAllColors = false;
           c.cantColorCall = false;
           c.cantAttack = false;
@@ -1332,6 +1366,10 @@
       N.EffectEngine.processQueue(this);
       this.checkRainbowVictory();
       this.checkDeckOutVictory();
+      if (s._pendingEndTurn && !s.pendingChoice && s.phase !== 'GAME_OVER') {
+        this.finishEndTurn();
+        return;
+      }
       this.emit();
     }
 
