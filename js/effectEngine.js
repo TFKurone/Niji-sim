@@ -1022,9 +1022,17 @@
         case 'PEEK_TOP_DEPLOY': {
           const n = Math.min(Math.max(1, numArg || 3), player.deck.length);
           const maxLv = numArg2 > 0 ? numArg2 : 99;
+          const filter = eff.args[2] || '';
+          const srcTags = (item.sourceCard && item.sourceCard.tags) || [];
+          const requireSameTag = filter === 'SAME_TAG' || (item.sourceCard && (item.sourceCard.effectText || '').includes('同じ#'));
           if (n === 0) break;
           const topCards = player.deck.splice(0, n);
-          const valid = topCards.filter((c) => c.card.type === 'LIVER' && c.card.lv <= maxLv);
+          const valid = topCards.filter((c) => {
+            if (c.card.type !== 'LIVER' || c.card.lv > maxLv) return false;
+            if (filter && filter !== 'SAME_TAG' && !matchesFilter(c.card, filter)) return false;
+            if (requireSameTag && srcTags.length > 0 && !(c.card.tags || []).some((t) => srcTags.includes(t))) return false;
+            return true;
+          });
           if (valid.length === 0 || player.field.length >= N.RULES.FIELD_LIMIT) {
             player.deck.push(...topCards);
             engine.addLog(`${logPrefix}山札の上${n}枚から登場できるライバーがいませんでした。`);
@@ -1309,11 +1317,16 @@
 
         case 'MILL_LOG_DEPLOY': {
           const maxLv = eff.args[0] !== undefined ? parseInt(eff.args[0], 10) : 99;
+          const filter = eff.args[1] || '';
+          const srcTags = (item.sourceCard && item.sourceCard.tags) || [];
+          const requireSameTag = filter === 'SAME_TAG' || (item.sourceCard && (item.sourceCard.effectText || '').includes('同じ#'));
           if (player.deck.length === 0) break;
           const top = player.deck.shift();
           player.log.push(top);
           engine.addLog(`${logPrefix}山札の上から ${top.card.name} をログに置いた。`);
-          if (top.card.type === 'LIVER' && top.card.lv <= maxLv && player.field.length < N.RULES.FIELD_LIMIT) {
+          const tagOk = (!filter || filter === 'SAME_TAG' || matchesFilter(top.card, filter)) &&
+            (!requireSameTag || srcTags.length === 0 || (top.card.tags || []).some((t) => srcTags.includes(t)));
+          if (top.card.type === 'LIVER' && top.card.lv <= maxLv && tagOk && player.field.length < N.RULES.FIELD_LIMIT) {
             player.log.pop();
             top.rested = false;
             top.playedThisTurn = true;
@@ -1810,11 +1823,19 @@
         }
 
         case 'DRAW_AND_DEPLOY_HAND': {
-          // N枚ドロー＋手札からLv以下ライバー登場（早瀬走 BP01-046）
+          // N枚ドロー＋手札からLv以下（同じ#制限対応）ライバー登場（早瀬走 BP01-046）
           const n = Math.max(1, numArg || 1);
           const maxLv = numArg2 > 0 ? numArg2 : 5;
+          const filter = eff.args[2] || '';
+          const srcTags = (item.sourceCard && item.sourceCard.tags) || [];
+          const requireSameTag = filter === 'SAME_TAG' || (item.sourceCard && (item.sourceCard.effectText || '').includes('同じ#'));
           engine.drawCards(pIdx, n, true);
-          const cands = player.hand.filter((c) => c.card.type === 'LIVER' && c.card.lv <= maxLv);
+          const cands = player.hand.filter((c) => {
+            if (c.card.type !== 'LIVER' || c.card.lv > maxLv) return false;
+            if (filter && filter !== 'SAME_TAG' && !matchesFilter(c.card, filter)) return false;
+            if (requireSameTag && srcTags.length > 0 && !(c.card.tags || []).some((t) => srcTags.includes(t))) return false;
+            return true;
+          });
           if (cands.length > 0 && player.field.length < N.RULES.FIELD_LIMIT) {
             const pick = [...cands].sort((a, b) => (b.card.power || 0) - (a.card.power || 0))[0];
             player.hand = player.hand.filter((c) => c.uid !== pick.uid);
