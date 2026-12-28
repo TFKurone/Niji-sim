@@ -69,13 +69,24 @@
     renderPoolGrid();
   }
 
-  // ===== タブ切り替え =====
+  // ===== タブ切り替え（PC上部タブ＆スマホ下部固定ボトムナビ完全同期） =====
+  function switchTab(tab) {
+    document.querySelectorAll('[data-tab]').forEach((b) => {
+      const isAct = b.dataset.tab === tab;
+      b.classList.toggle('active', isAct);
+      if (b.getAttribute('role') === 'tab') {
+        b.setAttribute('aria-selected', isAct ? 'true' : 'false');
+      }
+    });
+    document.querySelectorAll('.tab-panel').forEach((p) => {
+      p.classList.toggle('active', p.id === `tab-${tab}`);
+    });
+  }
+
   function initTabs() {
-    document.querySelectorAll('.nav-btn').forEach((btn) => {
+    document.querySelectorAll('[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const tab = btn.dataset.tab;
-        document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b === btn));
-        document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${tab}`));
+        switchTab(btn.dataset.tab);
       });
     });
   }
@@ -1028,7 +1039,7 @@
       <div class="player-header-bar">
         <div class="player-title">
           <span>${isSelf ? '👤' : '🎯'} ${esc(p.name)}</span>
-          ${isActiveTurn ? '<span class="tag-pill" style="background:#4f46e5;color:#fff;">手番</span>' : ''}
+          ${isActiveTurn ? '<span class="tag-pill" style="background:#0f172a;color:#fff;">手番</span>' : ''}
         </div>
         <div class="player-stats">
           <span class="stat-chip">🃏 山札: <strong>${p.deck.length}</strong></span>
@@ -1040,13 +1051,13 @@
     `;
 
     const colorBarHtml = `
-      <div class="color-zones-row">
+      <div class="color-zones-row ${isSelf ? 'self-color-row' : 'opp-color-row'}">
         <div class="color-line-wrap">
-          <span class="zone-label">カラーライン:</span>
+          <span class="zone-label">${isSelf ? '自分のカラーライン:' : '相手のカラーライン:'}</span>
           ${colorLineHtml || '<span style="font-size:0.75rem;color:#94a3b8;">すべてにじエリアへ移動済</span>'}
         </div>
         <div class="rainbow-area-wrap">
-          <span class="zone-label">にじエリア:</span>
+          <span class="zone-label">にじ(${p.rainbowArea.length}/7):</span>
           ${rainbowHtml}
         </div>
       </div>
@@ -1057,7 +1068,7 @@
         <div class="side-slots">
           <div class="mini-zone" data-drop-zone="channel" data-owner="${pIdx}"><div class="mini-zone-title">チャンネル</div>${channelHtml}</div>
           <div class="mini-zone" data-drop-zone="stage" data-owner="${pIdx}"><div class="mini-zone-title">ステージ</div>${stageHtml}</div>
-          <div class="mini-zone" data-drop-zone="set" data-owner="${pIdx}"><div class="mini-zone-title">セット</div>${setHtml}</div>
+          <div class="mini-zone ${isSelf ? 'mini-zone-set' : ''}" data-drop-zone="set" data-owner="${pIdx}"><div class="mini-zone-title">${isSelf ? 'セットエリア' : '相手セット'}</div>${setHtml}</div>
         </div>
         <div class="field-slots" data-drop-zone="field" data-owner="${pIdx}">${fieldHtml}</div>
       </div>
@@ -2758,8 +2769,7 @@
     if (confirm(`共有されたデッキ「${res.deck.name}」（${res.deck.cards.length}枚）を読み込みますか？`)) {
       importDeckFromCodeString(hash);
       // デッキ構築タブへ切り替え
-      document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === 'deck'));
-      document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-deck'));
+      switchTab('deck');
     }
     // 処理後にURLのハッシュを消してリロード時の重複読込を防止
     if (window.history && window.history.replaceState) {

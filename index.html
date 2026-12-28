@@ -17,20 +17,53 @@
   <script src="https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore-compat.js" defer></script>
 </head>
 <body>
+  <!-- 上部7色プリズムヘアライン -->
+  <div class="prism-hairline" aria-hidden="true"></div>
+
   <header class="app-header">
-    <div class="brand">
-      <span class="rainbow-bar" aria-hidden="true"></span>
-      <h1>🌈 にじなな シミュレーター</h1>
-      <span class="badge-sub">7 Colors TCG</span>
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none">
+            <path d="M4 17C4 11.477 8.477 7 14 7h6" stroke="url(#brandPrismGrad)" stroke-width="2.6" stroke-linecap="round"/>
+            <circle cx="17" cy="16.5" r="2.6" fill="#f472b6"/>
+            <defs>
+              <linearGradient id="brandPrismGrad" x1="4" y1="17" x2="20" y2="7" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#ef4444"/><stop offset="0.33" stop-color="#eab308"/><stop offset="0.66" stop-color="#22c55e"/><stop offset="1" stop-color="#818cf8"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <h1>にじなな シミュレーター</h1>
+        <span class="badge-sub">7 Colors</span>
+      </div>
+
+      <!-- PC画面：従来どおり上部タブ操作（スマホ時は非表示にして下部固定バーへ切替） -->
+      <nav class="main-nav desktop-nav-tabs" role="tablist" aria-label="メインナビゲーション">
+        <button class="nav-btn active" data-tab="play" role="tab" aria-selected="true">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/></svg>
+          <span>対戦</span>
+        </button>
+        <button class="nav-btn" data-tab="deck" role="tab" aria-selected="false">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="13" height="16" rx="2"/><path d="M16 7h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9"/></svg>
+          <span>デッキ構築</span>
+        </button>
+        <button class="nav-btn" data-tab="cards" role="tab" aria-selected="false">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          <span>カード管理</span>
+        </button>
+        <button class="nav-btn" data-tab="guide" role="tab" aria-selected="false">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+          <span>ルール・記法</span>
+        </button>
+      </nav>
+
+      <!-- 同期アクション（PC・スマホ共通でヘッダー右側に配置） -->
+      <div class="header-sync-actions">
+        <button id="btn-open-cloud-auth" class="btn btn-xs btn-primary" type="button" title="ログインしてPC・スマホ間でデッキを自動同期">☁ ログイン / 自動同期</button>
+        <button id="btn-open-device-sync" class="btn btn-xs btn-ghost" type="button" title="6桁コードで端末間直接同期">📱 6桁同期</button>
+      </div>
     </div>
-    <nav class="main-nav" role="tablist">
-      <button class="nav-btn active" data-tab="play" role="tab">⚔ 対戦</button>
-      <button class="nav-btn" data-tab="deck" role="tab">🃏 デッキ構築</button>
-      <button class="nav-btn" data-tab="cards" role="tab">📊 カード管理</button>
-      <button class="nav-btn" data-tab="guide" role="tab">📖 ルール・記法</button>
-      <button id="btn-open-cloud-auth" class="btn btn-xs btn-primary" type="button" title="ログインしてPC・スマホ間でデッキを自動同期">☁ ログイン / 自動同期</button>
-      <button id="btn-open-device-sync" class="btn btn-xs btn-ghost" type="button" title="6桁コードで端末間直接同期">📱 6桁同期</button>
-    </nav>
   </header>
 
   <main class="app-main">
@@ -89,7 +122,7 @@
         <!-- Lv5 極（最強更新＆勝率上位タイプ別ランダムデッキ選出）パネル -->
         <div id="lv5-meta-panel" class="lv5-meta-panel" style="display:none;">
           <div class="lv5-meta-top">
-            <label class="checkbox-label" style="font-weight:700;color:#4338ca;">
+            <label class="checkbox-label" style="font-weight:700;color:#0f172a;">
               <input type="checkbox" id="lv5-random-meta-deck" checked>
               🎲 勝率上位タイプ別デッキをランダム使用（対戦ごとに勝率に応じて自動選出・戦績で更新）
             </label>
@@ -181,12 +214,12 @@
 
       <!-- 未開始プレースホルダー -->
       <div id="play-empty-state" class="empty-state panel">
-        <h2>🌈 にじなな シミュレーターへようこそ</h2>
+        <h2>にじなな シミュレーターへようこそ</h2>
         <p>上のメニューからモードとデッキを選んで「▶ 対戦スタート」を押すとすぐプレイできます。</p>
         <div class="empty-features">
-          <div class="feature-card"><strong>4つの対戦モード</strong><span>一人回し / CPU対戦 / ローカル2人 / オンライン(ルームコード)</span></div>
-          <div class="feature-card"><strong>スプレッドシート連携</strong><span>GoogleスプレッドシートやCSVから自作カードプールを即読み込み</span></div>
-          <div class="feature-card"><strong>ハイブリッド効果処理</strong><span>自動効果エンジン＋いつでも盤面調整できる手動補助パネル</span></div>
+          <div class="feature-card"><strong>4つの対戦モード＆Lv5極AI</strong><span>一人回し / CPU対戦(Lv1〜Lv5極) / ローカル2人 / オンラインP2P</span></div>
+          <div class="feature-card"><strong>スプレッドシート＆端末画像連携</strong><span>GoogleスプレッドシートやCSV読込＋端末内ローカル画像保存（外部非送信）</span></div>
+          <div class="feature-card"><strong>全147枚自動効果＆割り込み確認</strong><span>公式総合ルール準拠の自動処理＋確認AUTO/OFF＋いつでも手動補助</span></div>
         </div>
       </div>
     </section>
@@ -291,7 +324,7 @@
           <div class="pane-header wrap-header">
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
               <h2>🔍 カードを追加（カードクリックで＋1）</h2>
-              <label class="checkbox-label" style="font-size:0.8rem;display:inline-flex;align-items:center;gap:5px;background:#eef2ff;padding:3px 9px;border-radius:999px;color:#3730a3;font-weight:700;">
+              <label class="checkbox-label" style="font-size:0.8rem;display:inline-flex;align-items:center;gap:5px;background:#f1f5f9;border:1px solid #cbd5e1;padding:3px 10px;border-radius:999px;color:#0f172a;font-weight:700;">
                 <input type="checkbox" id="deck-match-channel-class" checked>
                 チャンネルと同クラスのみ表示
               </label>
@@ -484,33 +517,60 @@
     <section id="tab-guide" class="tab-panel">
       <div class="guide-grid">
         <div class="panel">
-          <h2>📖 『にじなな』ルール早見表</h2>
+          <h2>📖 『にじなな』ルール完全早見表（公式総合ルール ver.1.00 準拠）</h2>
+
+          <h3 class="guide-section-title">1. 勝利条件とデッキ構築</h3>
           <ul class="guide-list">
-            <li><strong>勝利条件①</strong>：相手の「にじエリア」に<strong>7色すべてのカラーカード</strong>を揃えたら即勝利！</li>
-            <li><strong>勝利条件②</strong>：どちらかのデッキが0枚になった時、<strong>自分のにじエリア枚数が相手より少なければ勝利</strong>（同数はデッキ0枚側の敗北）。</li>
-            <li><strong>デッキ構築</strong>：チャンネル1枚＋同クラスのメインデッキ50枚（同カード番号は4枚まで・限定条件を満たすこと）＋7色カラーカード各1枚。</li>
-            <li><strong>初期手札＆マリガン</strong>：先攻5枚・後攻7枚。先攻から順に1回だけ全戻し引き直し可能。</li>
-            <li><strong>1ターン目の特例</strong>：先攻・後攻1ターン目はスタートフェイズをスキップ。先攻1ターン目はアクションフェイズもスキップ。</li>
-            <li><strong>スタートフェイズ</strong>：手札が5枚になるまでドロー（5枚以上なら1枚ドロー）、フィールド＆ステージのヨコをすべてタテへ。</li>
-            <li><strong>メインフェイズ（コスト）</strong>：手札またはセットエリアからプレイ。Lv枚数分のカードを「手札」または「フィールド」からログ送り（セット・ステージはコスト不可）。フィールド上限5枚・ステージ1枚。</li>
-            <li><strong>アクションフェイズ</strong>：タテのライバーをヨコにして、①相手のヨコ向きライバーへアタック（パワー比較・同点は双方ログ送りでバトル勝利時は不発）、または②相手のカラーラインへカラーコール（色一致でにじエリア送り・不一致なら表向きのまま）。</li>
-            <li><strong>トリガー効果</strong>：相手ターン中に自分のカラーカードが裏向きから表向きになった時、指定色の【トリガー】が発動。同時発動はターンプレイヤー→非ターンプレイヤーの順。</li>
-            <li><strong>セットフェイズ</strong>：手札から1枚まで裏向きでセットエリアへ（既存があれば既存をログ送り）。次の自分のメインフェイズに使用可能。</li>
+            <li><strong>勝利条件①（虹の完成）</strong>：相手の「にじエリア」に<strong>7色すべてのカラーカード</strong>を揃えた瞬間に即勝利！</li>
+            <li><strong>勝利条件②（デッキ切れ判定）</strong>：どちらかの山札が0枚になった時、<strong>自分のにじエリアの枚数が相手より少なければ勝利</strong>（同数なら山札が0枚になった側の敗北）。</li>
+            <li><strong>デッキ構築</strong>：チャンネルカード1枚＋メインデッキ<strong>50枚</strong>＋カラーカード7色各1枚（計7枚）。</li>
+            <li><strong>クラス＆枚数制限</strong>：メインデッキはチャンネルと同じクラス（太陽/月/彗星/星）のみ採用可能（複数クラスを持つチャンネルはいずれかのクラスを採用可）。同カード番号は最大<strong>4枚</strong>まで。<strong>【IRIS ONE】</strong>を持つカードはデッキ合計<strong>1枚まで</strong>。限定条件（<code>#タグ</code>等）があるカードは条件を満たすチャンネルが必要。</li>
+          </ul>
+
+          <h3 class="guide-section-title">2. 準備とターンの流れ</h3>
+          <ul class="guide-list">
+            <li><strong>初期手札＆マリガン</strong>：先攻5枚・後攻7枚。先攻から順に1回だけ手札をすべて山札に戻して引き直し可能。</li>
+            <li><strong>1ターン目の特例</strong>：先攻・後攻とも1ターン目は<strong>スタートフェイズをスキップ</strong>。さらに先攻1ターン目は<strong>アクションフェイズもスキップ</strong>。</li>
+            <li><strong>スタートフェイズ</strong>：手札が5枚になるまでドロー（すでに5枚以上なら1枚ドロー）。その後、フィールドとステージのヨコ向きカードをすべてタテ向きに戻す（次ターン復帰不可のフリーズ効果中を除く）。</li>
+            <li><strong>メインフェイズ（プレイ＆コスト）</strong>：手札またはセットエリアからプレイ。プレイするカードの<strong>Lvと同じ枚数</strong>を「手札」または「フィールドのライバー」からログ送り（セット・ステージはコスト不可。一部の常時効果による2枚分コストにも対応）。場の上限はフィールド5枚・ステージ1枚。</li>
+            <li><strong>アクションフェイズ（アタック／カラーコール）</strong>：タテ向きのライバーをヨコにして行動。
+              <br>① <strong>アタック</strong>：相手の<strong>ヨコ向きライバー</strong>へ攻撃。パワーが大きい方が勝利し敗北側はログ送り。<strong>同点は双方ログ送り</strong>となり【バトル勝利時】は不発。
+              <br>② <strong>カラーコール</strong>：宣言＆ヨコ → 【カラーコール時】効果 → 相手の【ブロッカー】や中止効果の割り込み確認 → 対象カラーをめくって色比較 → 一致すれば相手のにじエリアへ＆【カラーコール成功時】効果／不一致なら表向きのまま残る。
+            </li>
+            <li><strong>セットフェイズ</strong>：手札から1枚まで裏向きでセットエリアへ配置（すでにセットがある場合は既存の1枚をログ送り）。次の自メインフェイズから使用可能。</li>
+            <li><strong>エンドフェイズ</strong>：ターン終了時効果を解決し、「このターン中」のパワー増減・行動封鎖・効果耐性などをすべてリセット。</li>
+          </ul>
+
+          <h3 class="guide-section-title">3. 重要な詳細ルール＆割り込み仕様</h3>
+          <ul class="guide-list">
+            <li><strong>SPコール</strong>：【SPコール】によるカラーコール判定。相手は【ブロッカー】やカラーコール中止効果で止められず、【カラーコール時】【カラーコール成功時】効果も発動しません（裏→表になった相手トリガーは通常どおり発動）。</li>
+            <li><strong>トリガー＆同時誘発</strong>：相手ターン中に自分のカラーカードが裏向きから表向きになった時、その色の【トリガー】が発動。同時に複数誘発した場合は<strong>ターンプレイヤー → 非ターンプレイヤー</strong>の順で解決。</li>
+            <li><strong>割り込み発動確認（⚡ 確認: AUTO / OFF）</strong>：【ブロッカー】・攻撃中止・カラーコール中止・破壊身代わり置換などの相手割り込みは、条件成立時に確認ダイアログを表示します。対戦バーの <code>⚡ 確認</code> ボタンで AUTO / OFF を随時切替可能（オンライン対戦でも相手側へ確認送信）。</li>
+            <li><strong>負数パワー</strong>：パワーは効果によって<strong>0未満（マイナス）</strong>になり得ます。「パワー0以下ならログ送り」効果は0以下になった時点で適用されます。</li>
+            <li><strong>「カードの下」領域</strong>：効果でステージやチャンネルの下に重ねられたカードは、上のカードが場を離れた際にすべてログへ送られます。</li>
           </ul>
         </div>
 
         <div class="panel">
-          <h2>📊 スプレッドシート管理＆画像設定</h2>
-          <p class="help-text">同梱の <code>card_pool_template.csv</code> を Google スプレッドシートで開いて編集できます。列名は日本語（カード番号、カード名、種類、クラス、色、レベル、パワー、タグ、限定、レアリティ、効果、自動効果、画像URL）にも対応しています。</p>
+          <h2>⚙ 機能ガイド・スプレッドシート管理＆自動効果</h2>
+
+          <h3 class="guide-section-title">1. 操作・CPU・データ同期</h3>
           <ul class="guide-list">
-            <li><strong>色 (colors)</strong>：<code>R,O,Y,G,B,I,V</code> または <code>赤,橙,黄,緑,青,藍,紫</code> をカンマ区切りで複数指定できます。</li>
-            <li><strong>クラス (cardClass)</strong>：<code>SOL</code>(ソル) / <code>LUNA</code>(ルナ) / <code>STELLA</code>(ステラ) / <code>COMET</code>(コメット)</li>
-            <li><strong>Google Drive画像</strong>：Drive上の画像ファイルを「リンクを知っている全員が閲覧可」にし、共有リンク（<code>https://drive.google.com/file/d/...</code>）を <code>imageUrl</code> 列に貼るだけで自動変換して表示します。</li>
-            <li><strong>ローカル画像</strong>：画像を <code>カード番号.png</code>（例：<code>NJ01-001.png</code>）の名前で保存し、「カード管理」タブの「ローカル画像フォルダ読込」から一括反映できます。</li>
+            <li><strong>対戦操作</strong>：カードをクリック／タップで効果詳細を確認。手札・場からドラッグ＆ドロップでプレイ・セット・アタック・カラーコールを行えます。</li>
+            <li><strong>CPU対戦（Lv1〜Lv5極）</strong>：Lv1（初級）〜Lv4（先読み探索）に加え、<strong>Lv5 極</strong>は実戦戦績や自己対戦で最強ウェイトを継続更新し、勝率上位のタイプ別デッキをランダム選出します。</li>
+            <li><strong>同期・デッキ共有</strong>：ヘッダーの「☁ ログイン / 自動同期」でPC・スマホ自動同期、「📱 6桁同期」でサーバー非経由の端末間P2P転送が可能。デッキコード（<code>NJ7D1-...</code>）や共有URLでの受け渡しにも対応しています。</li>
           </ul>
 
-          <h3>🧩 自動効果コード (effectCode) 一覧</h3>
-          <p class="help-text">書式：<code>タイミング:アクション(引数)</code> を <code>;</code> 区切りで複数記述できます。</p>
+          <h3 class="guide-section-title">2. スプレッドシート連携＆端末内ローカル画像</h3>
+          <p class="help-text">「カード管理」タブから、<strong>GoogleスプレッドシートURL読込</strong>・<strong>範囲コピー＆貼り付け（TSV/CSV）</strong>・<strong>CSV/JSONファイル読込</strong>のいずれかでカードプールを取り込めます。列名は英語・日本語（カード番号、カード名、種類、クラス、色、レベル、パワー、タグ、限定、制限、レアリティ、効果、自動効果、画像URL）の両方に対応しています。</p>
+          <ul class="guide-list">
+            <li><strong>色 (colors)</strong>：<code>R,O,Y,G,B,I,V</code> または <code>赤,橙,黄,緑,青,藍,紫</code> をカンマ区切りで複数指定可能。</li>
+            <li><strong>クラス (cardClass)</strong>：<code>SOL</code>(太陽/ソル) / <code>LUNA</code>(月/ルナ) / <code>COMET</code>(彗星/コメット) / <code>STELLA</code>(星/ステラ)（複数クラスはカンマ区切り）。</li>
+            <li><strong>端末内ローカル画像（外部非送信）</strong>：画像ファイルはサーバーへアップロードせず、お使いのブラウザ内（IndexedDB）のみに保存されます。ファイル名を <code>カード番号.png</code>（例：<code>NJ01-001.png</code>）にして「ローカル画像フォルダ読込（PC）」や「画像ファイル複数選択（スマホOK）」から一括紐付け可能（Google Drive共有リンクの <code>imageUrl</code> 自動変換にも対応）。</li>
+          </ul>
+
+          <h3 class="guide-section-title">3. 自動効果コード (effectCode) 記法＆一覧</h3>
+          <p class="help-text">書式：<code>タイミング(パラメータ)[条件]:アクション(引数)</code> を <code>;</code> 区切りで複数記述できます（例：<code>ON_PLAY(ONCE)[HAS_COLOR=R]:DRAW(1)</code>）。自動処理でカバーされない独自処理も、対戦中の「🛠 手動補助」パネルから随時調整できます。</p>
           <div id="guide-effect-table" class="guide-table-wrap"></div>
         </div>
       </div>
@@ -662,6 +722,26 @@
       </div>
     </div>
   </div>
+
+  <!-- スマホ専用：横スクロール不要の最下部固定4等分ボトムナビ（PC時は非表示） -->
+  <nav class="mobile-bottom-nav" role="tablist" aria-label="モバイルナビゲーション">
+    <button class="bottom-nav-btn active" data-tab="play" role="tab" aria-selected="true">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/></svg>
+      <span>対戦</span>
+    </button>
+    <button class="bottom-nav-btn" data-tab="deck" role="tab" aria-selected="false">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="13" height="16" rx="2"/><path d="M16 7h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9"/></svg>
+      <span>デッキ</span>
+    </button>
+    <button class="bottom-nav-btn" data-tab="cards" role="tab" aria-selected="false">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+      <span>カード</span>
+    </button>
+    <button class="bottom-nav-btn" data-tab="guide" role="tab" aria-selected="false">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+      <span>ルール</span>
+    </button>
+  </nav>
 
   <!-- トースト通知 -->
   <div id="toast-container" class="toast-container"></div>
