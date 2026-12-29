@@ -1971,8 +1971,8 @@
       cardsHtml.push(`
         <div class="deck-visual-card channel-card" data-detail-card="${esc(ch.id)}">
           <div class="deck-visual-art">
-            ${chImg ? `<img src="${esc(chImg)}" alt="${esc(ch.name)}" onerror="this.style.display='none'">` : `<span>${cls ? cls.symbol : 'CH'}</span>`}
-            <span class="deck-visual-lv">CH</span>
+            ${chImg ? `<img src="${esc(chImg)}" alt="${esc(ch.name)}" onerror="this.style.display='none'">` : `<span class="deck-art-fallback">${cls ? cls.symbol : 'CH'}<br><small>チャンネル</small></span>`}
+            <span class="deck-visual-lv is-ch">CH</span>
             <span class="deck-visual-qty ch-badge">チャンネル</span>
           </div>
           <div class="deck-visual-info">
@@ -1995,16 +1995,23 @@
         return;
       }
       const imgUrl = N.resolveImageUrl(c);
+      const colDots = (c.colors || [])
+        .map((col) => `<span class="color-dot" style="background:${N.COLORS[col]?.hex}" title="${N.COLORS[col]?.name}"></span>`)
+        .join('');
       cardsHtml.push(`
         <div class="deck-visual-card" data-detail-card="${esc(c.id)}">
           <div class="deck-visual-art">
-            ${imgUrl ? `<img src="${esc(imgUrl)}" alt="${esc(c.name)}" onerror="this.style.display='none'">` : `<span>${esc(N.CARD_TYPES[c.type] || c.type)}</span>`}
+            ${imgUrl ? `<img src="${esc(imgUrl)}" alt="${esc(c.name)}" onerror="this.style.display='none'">` : `<span class="deck-art-fallback">Lv${c.lv}<br><small>${esc(N.CARD_TYPES[c.type] || c.type)}</small></span>`}
             <span class="deck-visual-lv">Lv${c.lv}</span>
             <span class="deck-visual-qty">×${cnt}</span>
+            ${colDots ? `<div class="deck-visual-colors">${colDots}</div>` : ''}
           </div>
           <div class="deck-visual-info">
-            <div class="deck-visual-name">${esc(c.name)}</div>
-            <div class="deck-visual-sub"><span>${esc(N.CARD_TYPES[c.type] || c.type)}</span><span>${c.type === 'LIVER' ? 'P' + c.power : esc(c.id)}</span></div>
+            <div class="deck-visual-name" title="${esc(c.name)}">${esc(c.name)}</div>
+            <div class="deck-visual-sub">
+              <span>${esc(N.CARD_TYPES[c.type] || c.type)}</span>
+              <span>${c.type === 'LIVER' ? 'P ' + c.power : esc(c.id)}</span>
+            </div>
           </div>
         </div>
       `);
@@ -2125,14 +2132,19 @@
           if (!c) return '';
           const imgUrl = N.resolveImageUrl(c);
           const isThumb = deck.thumbnailId === cid;
+          const colDots = (c.colors || [])
+            .map((col) => `<span class="color-dot" style="background:${N.COLORS[col]?.hex}" title="${N.COLORS[col]?.name}"></span>`)
+            .join('');
           return `
             <div class="tray-card ${isThumb ? 'is-thumb' : ''}">
               <div class="tray-card-art" data-deck-detail="${esc(cid)}">
-                ${imgUrl ? `<img src="${esc(imgUrl)}" alt="" onerror="this.style.display='none'">` : `<span>Lv${c.lv}</span>`}
+                ${imgUrl ? `<img src="${esc(imgUrl)}" alt="${esc(c.name)}" onerror="this.style.display='none'">` : `<span class="deck-art-fallback">Lv${c.lv}<br><small>${esc(N.CARD_TYPES[c.type] || c.type)}</small></span>`}
+                <span class="tray-lv-badge">Lv${c.lv}</span>
                 <span class="tray-qty-badge">×${cnt}</span>
+                ${colDots ? `<div class="tray-colors">${colDots}</div>` : ''}
                 <button type="button" class="tray-thumb-btn ${isThumb ? 'active' : ''}" data-set-thumb="${esc(cid)}" title="このカードをデッキサムネイルにする">★</button>
               </div>
-              <div class="tray-card-name" title="${esc(c.name)}">Lv${c.lv} ${esc(c.name)}</div>
+              <div class="tray-card-name" title="${esc(c.name)}">${esc(c.name)}</div>
               <div class="tray-card-btns">
                 <button type="button" class="btn btn-xs btn-ghost" data-deck-dec="${esc(cid)}">－</button>
                 <button type="button" class="btn btn-xs btn-primary" data-deck-inc="${esc(cid)}">＋</button>
@@ -2201,31 +2213,28 @@
       }
     }
 
-    const filtered = filterCards(selectable, app.deckSearch);
-    document.getElementById('deck-catalog-count').textContent = `${filtered.length}件`;
+    const typeOrder = { LIVER: 0, EVENT: 1, STAGE: 2 };
+    const filtered = filterCards(selectable, app.deckSearch).sort((a, b) => {
+      const ta = typeOrder[a.type] ?? 3;
+      const tb = typeOrder[b.type] ?? 3;
+      return ta - tb || (a.lv || 0) - (b.lv || 0) || a.id.localeCompare(b.id);
+    });
+    const totalInDeck = (app.editingDeck?.cards || []).length;
+    document.getElementById('deck-catalog-count').textContent = `${filtered.length}件 / デッキ ${totalInDeck}/50枚`;
 
     const grid = document.getElementById('deck-catalog-grid');
     const counts = new Map();
     (app.editingDeck?.cards || []).forEach((cid) => counts.set(cid, (counts.get(cid) || 0) + 1));
 
+    // デッキ編集カタログ：縦長の大判カード画像＋くっきりコスト(Lv)表示のビジュアルタイル
     grid.innerHTML = filtered
       .map((c) => {
         const cnt = counts.get(c.id) || 0;
-        return buildCatalogCardHtml(
-          c,
-          `
-          <button type="button" class="btn btn-xs btn-ghost" data-cat-info="${esc(c.id)}">詳細</button>
-          <div class="btn-row">
-            ${cnt > 0 ? `<button type="button" class="btn btn-xs btn-ghost" data-cat-dec="${esc(c.id)}">－</button><strong>${cnt}</strong>` : ''}
-            <button type="button" class="btn btn-xs btn-primary" data-cat-add="${esc(c.id)}">＋追加</button>
-          </div>
-        `,
-          { clickableAddId: c.id, inDeckCount: cnt }
-        );
+        return buildDeckCatalogCardHtml(c, cnt);
       })
       .join('');
 
-    grid.querySelectorAll('.catalog-card-item[data-click-add]').forEach((el) => {
+    grid.querySelectorAll('.deck-cat-card[data-click-add]').forEach((el) => {
       el.addEventListener('click', (e) => {
         if (e.target.closest('button')) return;
         changeDeckCardCount(el.dataset.clickAdd, 1);
@@ -2241,22 +2250,64 @@
     );
   }
 
+  // デッキ編集用：画像が大きくコスト(Lv)が見やすいビジュアルカードHTML
+  function buildDeckCatalogCardHtml(c, inDeckCount) {
+    const imgUrl = N.resolveImageUrl(c);
+    const cls = N.CLASSES[c.cardClass];
+    const colDots = (c.colors || [])
+      .map((col) => `<span class="color-dot" style="background:${N.COLORS[col]?.hex}" title="${N.COLORS[col]?.name}"></span>`)
+      .join('');
+    const maxLimit = c.restriction && /IRIS\s*ONE/i.test(c.restriction) ? 1 : N.RULES.MAX_SAME_CARD;
+
+    return `
+      <div class="deck-cat-card ${inDeckCount > 0 ? 'in-deck' : ''}" data-click-add="${esc(c.id)}">
+        <div class="deck-cat-art">
+          ${imgUrl ? `<img src="${esc(imgUrl)}" alt="${esc(c.name)}" loading="lazy" onerror="this.style.display='none'">` : `<div class="deck-art-fallback">${cls ? cls.symbol : '🃏'}<br><span>${esc(N.CARD_TYPES[c.type] || c.type)}</span></div>`}
+          <span class="deck-cat-lv">Lv${c.lv}</span>
+          ${inDeckCount > 0 ? `<span class="deck-cat-qty">${inDeckCount}/${maxLimit}</span>` : ''}
+          ${c.type === 'LIVER' ? `<span class="deck-cat-power">P ${c.power}</span>` : ''}
+          ${colDots ? `<div class="deck-cat-colors">${colDots}</div>` : ''}
+        </div>
+        <div class="deck-cat-body">
+          <div class="deck-cat-name" title="${esc(c.name)}">${esc(c.name)}</div>
+          <div class="deck-cat-meta">
+            <span>${esc(N.CARD_TYPES[c.type] || c.type)}${cls ? ` / ${cls.name}` : ''}</span>
+            <span>${esc(c.id)}</span>
+          </div>
+          <div class="deck-cat-effect">${esc(c.effectText || '（テキストなし）')}</div>
+          <div class="deck-cat-actions">
+            <button type="button" class="btn btn-xs btn-ghost" data-cat-info="${esc(c.id)}">詳細</button>
+            <div class="deck-cat-stepper">
+              ${inDeckCount > 0 ? `<button type="button" class="btn btn-xs btn-ghost" data-cat-dec="${esc(c.id)}">－</button><strong class="deck-cat-num">${inDeckCount}</strong>` : ''}
+              <button type="button" class="btn btn-xs btn-primary" data-cat-add="${esc(c.id)}">＋追加</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   function buildCatalogCardHtml(c, footerButtonsHtml, opts = {}) {
     const imgUrl = N.resolveImageUrl(c);
     const cls = N.CLASSES[c.cardClass];
     const colDots = (c.colors || [])
       .map((col) => `<span class="color-dot" style="background:${N.COLORS[col]?.hex}" title="${N.COLORS[col]?.name}"></span>`)
       .join('');
+    const lvLabel = c.type === 'CHANNEL' ? 'CH' : c.type === 'COLOR' ? 'COL' : `Lv${c.lv}`;
 
     return `
       <div class="catalog-card-item ${opts.clickableAddId ? 'clickable-add' : ''}" ${opts.clickableAddId ? `data-click-add="${esc(opts.clickableAddId)}"` : ''}>
         ${opts.inDeckCount > 0 ? `<span class="catalog-in-deck-badge">${opts.inDeckCount}/4</span>` : ''}
         <div class="catalog-card-head">
-          ${imgUrl ? `<img class="catalog-thumb" src="${esc(imgUrl)}" alt="" onerror="this.style.display='none'">` : `<div class="catalog-thumb">${cls ? cls.symbol : '🃏'}<br>Lv${c.lv}</div>`}
+          <div class="catalog-thumb-wrap">
+            ${imgUrl ? `<img class="catalog-thumb" src="${esc(imgUrl)}" alt="" loading="lazy" onerror="this.style.display='none'">` : `<div class="catalog-thumb">${cls ? cls.symbol : '🃏'}<br>${lvLabel}</div>`}
+            <span class="catalog-lv-pill">${lvLabel}</span>
+          </div>
           <div class="catalog-meta">
             <div class="catalog-name">${esc(c.name)}</div>
             <div class="catalog-sub">${esc(c.id)} / ${esc(N.CARD_TYPES[c.type] || c.type)} ${cls ? `/ ${cls.name}` : ''}</div>
-            <div style="display:flex;align-items:center;gap:6px;margin-top:3px;">
+            <div style="display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap;">
+              <span class="lv-badge">${lvLabel}</span>
               ${c.type === 'LIVER' ? `<span class="power-badge">P ${c.power}</span>` : ''}
               <div class="color-dots">${colDots}</div>
             </div>
