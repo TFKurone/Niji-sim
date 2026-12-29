@@ -1134,7 +1134,18 @@
             break;
           }
           if (isCpu) {
-            const pick = validCards[0];
+            // CPUは表向きカラー一致・皇女の威光/除去イベント・高Lv多色ライバーを優先ピックアップ
+            const knownOppCols = new Set(opp.colorLine.filter((sl) => sl.faceUp || sl.peekedBy[pIdx]).map((sl) => sl.color));
+            const scoreCard = (inst) => {
+              const c = inst.card;
+              let sc = (c.lv || 0) * 8 + (c.colors || []).length * 10 + (c.power || 0) / 800;
+              if (c.id === 'NJ-BP01-088') sc += 45; // 皇女の威光
+              if (c.type === 'EVENT' && (c.effectCode || '').includes('SEND_ENEMY')) sc += 25;
+              if ((c.colors || []).some((col) => knownOppCols.has(col))) sc += 30;
+              if (c.type === 'LIVER' && c.lv >= 4 && (c.tags || []).includes('#カーニバル')) sc += 25;
+              return sc;
+            };
+            const pick = [...validCards].sort((a, b) => scoreCard(b) - scoreCard(a))[0];
             const rest = topCards.filter((c) => c.uid !== pick.uid);
             player.hand.push(pick);
             putBackRest(rest);
@@ -1183,7 +1194,15 @@
             engine.checkDeckOutVictory();
           };
           if (isCpu) {
-            placeToSet(topCards[0].uid);
+            // CPUは#カーニバルLv4〜5（皇女の威光用）を最優先、なければ高Lv多色ライバーをセット
+            const scoreSet = (inst) => {
+              const c = inst.card;
+              let sc = (c.lv || 0) * 14 + (c.colors || []).length * 6 + (c.power || 0) / 1000;
+              if (c.type === 'LIVER' && c.lv >= 4 && (c.tags || []).includes('#カーニバル')) sc += 120;
+              return sc;
+            };
+            const best = [...topCards].sort((a, b) => scoreSet(b) - scoreSet(a))[0];
+            placeToSet(best.uid);
           } else {
             state.pendingChoice = {
               type: 'SELECT_CARD',
@@ -1486,7 +1505,12 @@
             engine.triggerAllyPlay(pIdx, card);
           };
           if (isCpu || candidates.length === 1) {
-            deploy(candidates[candidates.length - 1]);
+            const best = [...candidates].sort((a, b) => {
+              const va = (a.card.power || 0) / 500 + (a.card.colors || []).length * 6 + ((a.card.effectCode || '').includes('ON_STAND') || (a.card.effectCode || '').includes('ON_PLAY') ? 12 : 0);
+              const vb = (b.card.power || 0) / 500 + (b.card.colors || []).length * 6 + ((b.card.effectCode || '').includes('ON_STAND') || (b.card.effectCode || '').includes('ON_PLAY') ? 12 : 0);
+              return vb - va;
+            })[0];
+            deploy(best);
           } else {
             state.pendingChoice = {
               type: 'SELECT_CARD',
@@ -1756,8 +1780,17 @@
           player.setCard = null;
           player.hand.push(oldSet);
           if (isCpu) {
-            const next = player.hand.shift();
-            player.setCard = next;
+            // CPUは#カーニバルLv4〜5を最優先でセットエリアへ仕込む（皇女の威光コンボ用）
+            const scoreSet = (inst) => {
+              const c = inst.card;
+              let sc = (c.lv || 0) * 14 + (c.colors || []).length * 5 + (c.power || 0) / 1000;
+              if (c.type === 'LIVER' && c.lv >= 4 && (c.tags || []).includes('#カーニバル')) sc += 150;
+              if (c.id === 'NJ-BP01-088') sc -= 80; // 皇女の威光は手札に残す
+              return sc;
+            };
+            const best = [...player.hand].sort((a, b) => scoreSet(b) - scoreSet(a))[0];
+            player.hand = player.hand.filter((c) => c.uid !== best.uid);
+            player.setCard = best;
             engine.addLog(`${logPrefix}セットエリアと手札を入れ替えた。`);
           } else {
             state.pendingChoice = {
@@ -2031,7 +2064,12 @@
             engine.triggerAllyPlay(pIdx, card);
           };
           if (isCpu || cands.length === 1) {
-            deploy(cands[cands.length - 1]);
+            const best = [...cands].sort((a, b) => {
+              const va = (a.card.power || 0) / 500 + (a.card.colors || []).length * 6 + ((a.card.effectCode || '').includes('ON_STAND') || (a.card.effectCode || '').includes('ON_PLAY') ? 12 : 0);
+              const vb = (b.card.power || 0) / 500 + (b.card.colors || []).length * 6 + ((b.card.effectCode || '').includes('ON_STAND') || (b.card.effectCode || '').includes('ON_PLAY') ? 12 : 0);
+              return vb - va;
+            })[0];
+            deploy(best);
           } else {
             state.pendingChoice = {
               type: 'SELECT_CARD',

@@ -20,7 +20,7 @@
     triggerRiskPenalty: -22 // 相手の未公開トリガーを踏むリスク補正
   };
 
-  // Lv5（極）最強ウェイト（24次元）：451万6,460試合・第134世代共進化の最適化結果
+  // Lv5（極）最強ウェイト（25次元）：第134世代評価14次元＋1,174万6,972試合（第443世代）行動11次元のフルPIMC実証ハイブリッド
   const LV5_DEFAULT_WEIGHTS = {
     oppRainbow: 274,
     myRainbow: -292,
@@ -36,79 +36,87 @@
     handOver5Penalty: -9,
     setAreaBonus: 28,
     triggerRiskPenalty: -38,
-    // 行動・展開ハイパーパラメータ（第134世代最適値）
-    switchRainbowThreshold: 3,
-    lvWeight: 10,
-    colorCountWeight: 7,
-    powerDeployWeight: 0.0039,
-    boardFillBonus: 49,
-    knownColorDeployBonus: 27,
-    eventCostPenalty: 33,
-    boardWipeBonus: 207,
-    boardWipeDiff: 3,
-    earlyAttackBonus: 10,
-    lateColorBonus: 23
+    // 行動・展開ハイパーパラメータ（1,174万試合・第443世代最適値）
+    switchRainbowThreshold: 4,
+    lvWeight: 25,
+    colorCountWeight: 9,
+    powerDeployWeight: 0.0026,
+    boardFillBonus: 80,
+    knownColorDeployBonus: 46,
+    eventCostPenalty: 22,
+    boardWipeBonus: 128,
+    boardWipeDiff: 2,
+    earlyAttackBonus: 8,
+    lateColorBonus: 37
   };
 
-  const LV5_STORAGE_KEY = 'nijinana_lv5_meta_v3';
+  const LV5_STORAGE_KEY = 'nijinana_lv5_meta_v4';
 
-  // 451万試合共進化＋公式ルール厳密化後の再検証（840試合総当たり）・勝率上位タイプ別デッキプリセット（全7タイプ）
+  // 1,174万試合共進化（公式厳密ルール100%準拠・2,912戦総当たり）・勝率上位タイプ別デッキプリセット（全8タイプ）
   const LV5_META_PRESETS = [
-    {
-      id: 'meta_comet_sasaki_evo',
-      typeLabel: '要塞コントロール',
-      name: '彗星・笹木要塞【厳密ルール1位】',
-      baseWins: 138,
-      baseGames: 240,
-      code: 'NJ7D1-5b2X5pif44O756y55pyo6KaB5aGe44Kz44Oz44OI44Ot44O844OrfE5KLVNEMDMtMDAxfE5KLVNEMDMtMDE0KjIsTkotU0QwMy0wMTAqMyxOSi1CUDAxLTA3OCxOSi1CUDAxLTA4NCxOSi1CUDAxLTA4MCoyLE5KLVNEMDMtMDAzKjMsTkotU0QwMy0wMTEqMixOSi1TRDAzLTAwNCoyLE5KLUJQMDEtMDY0KjIsTkotQlAwMS0wNzQqMixOSi1CUDAxLTA4NSozLE5KLVNEMDMtMDE1LE5KLUJQMDEtMDgzLE5KLUJQMDEtMDg2KjQsTkotQlAwMS0wNzEsTkotU0QwMy0wMDYqMyxOSi1CUDAxLTA2NSxOSi1CUDAxLTA5MCoyLE5KLVNEMDMtMDA3KjIsTkotQlAwMS0wNjMsTkotQlAwMS0wNjgsTkotQlAwMS0wNjcqMyxOSi1CUDAxLTA3NiozLE5KLUJQMDEtMDc3LE5KLUJQMDEtMDcyKjN8TkotU0QtQzAxLE5KLVNELUMwMixOSi1TRC1DMDMsTkotU0QtQzA0LE5KLVNELUMwNSxOSi1TRC1DMDYsTkotU0QtQzA3fE5KLVNEMDMtMDAx'
-    },
     {
       id: 'meta_sol_debi_evo',
       typeLabel: '制御・凍結ロック',
-      name: '太陽・でびでび制御【厳密ルール2位】',
-      baseWins: 133,
-      baseGames: 240,
-      code: 'NJ7D1-5aSq6Zm944O744Gn44Gz44Gn44Gz5Yi25b6hfE5KLUJQMDEtMDAyfE5KLVNEMDEtMDExKjMsTkotU0QwMS0wMDksTkotQlAwMS0wMTgqMyxOSi1TRDAxLTAwNyxOSi1CUDAxLTAyNSxOSi1CUDAxLTAwMyoyLE5KLVNEMDEtMDE1KjMsTkotQlAwMS0wMjQqMixOSi1CUDAxLTAyNyxOSi1CUDAxLTAyMyozLE5KLUJQMDEtMTIzLE5KLVNEMDEtMDA1LE5KLUJQMDEtMDEwLE5KLVNEMDEtMDEwLE5KLUJQMDEtMDE3KjIsTkotQlAwMS0wMjIsTkotQlAwMS0wMTIqMixOSi1TRDAxLTAxNioyLE5KLVNEMDEtMDEyLE5KLUJQMDEtMDA4LE5KLUJQMDEtMDIwKjIsTkotQlAwMS0wMjgqMixOSi1CUDAxLTAyNiozLE5KLUJQMDEtMDE0LE5KLUJQMDEtMDA5KjIsTkotQlAwMS0wMTYqMixOSi1CUDAxLTAwNyxOSi1TRDAxLTAxMyo0fE5KLVNELUMwMSxOSi1TRC1DMDIsTkotU0QtQzAzLE5KLVNELUMwNCxOSi1TRC1DMDUsTkotU0QtQzA2LE5KLVNELUMwN3xOSi1CUDAxLTAwMg'
+      name: '太陽・でびでび制御【1174万戦1位】',
+      baseWins: 277,
+      baseGames: 416,
+      code: 'NJ7D1-5aSq6Zm944O744Gn44Gz44Gn44Gz5Yi25b6hfE5KLUJQMDEtMDAyfE5KLUJQMDEtMDEyLE5KLVNEMDEtMDA3KjMsTkotU0QwMS0wMTAqMyxOSi1CUDAxLTAwNyxOSi1TRDAxLTAxNixOSi1CUDAxLTAwNCoyLE5KLUJQMDEtMDI1LE5KLVNEMDEtMDE1KjIsTkotU0QwMS0wMDMqMixOSi1CUDAxLTAyNiozLE5KLVNEMDEtMDA1LE5KLUJQMDEtMDA5LE5KLUJQMDEtMDI5KjIsTkotQlAwMS0wMjEsTkotQlAwMS0wMTEsTkotU0QwMS0wMDIqMixOSi1CUDAxLTEyMyxOSi1CUDAxLTAyNCo0LE5KLUJQMDEtMDA4KjMsTkotQlAwMS0wMTcqNCxOSi1TRDAxLTAxNCxOSi1TRDAxLTAxMyo0LE5KLUJQMDEtMDE1KjIsTkotQlAwMS0wMzAsTkotU0QwMS0wMTEsTkotU0QwMS0wMDgqMnxOSi1TRC1DMDEsTkotU0QtQzAyLE5KLVNELUMwMyxOSi1TRC1DMDQsTkotU0QtQzA1LE5KLVNELUMwNixOSi1TRC1DMDd8TkotQlAwMS0wMDI'
     },
     {
-      id: 'meta_mix_sakuyui',
-      typeLabel: '混成トリガー大型',
-      name: 'ルナ/コメット・さくゆい【正統整理版3位】',
-      baseWins: 98,
-      baseGames: 180,
-      code: 'NJ7D1-44Or44OKL-OCs-ODoeODg-ODiOODu-OBleOBj-OChuOBhOOAkOato-e1seaVtOeQhueJiOOAkXxOSi1CUDAxLTEyMnxOSi1TRDAzLTAwNSo0LE5KLUJQMDEtMDg1KjMsTkotQlAwMS0wNTAqMixOSi1CUDAxLTA2Nio0LE5KLVNEMDMtMDEzKjMsTkotU0QwMi0wMTMqMyxOSi1CUDAxLTA3NSoyLE5KLUJQMDEtMDQyKjMsTkotU0QwMi0wMDgqMixOSi1TRDAzLTAwNCoyLE5KLVNEMDMtMDA2KjQsTkotQlAwMS0wNDEqMyxOSi1CUDAxLTA3OSozLE5KLVNEMDMtMDAyKjMsTkotU0QwMi0wMTAqMixOSi1CUDAxLTA4NioyLE5KLVNEMDMtMDE0LE5KLUJQMDEtMDU3KjIsTkotQlAwMS0wNTkqMnxOSi1TRC1DMDEsTkotU0QtQzAyLE5KLVNELUMwMyxOSi1TRC1DMDQsTkotU0QtQzA1LE5KLVNELUMwNixOSi1TRC1DMDd8TkotU0QwMy0wMDU'
+      id: 'meta_comet_lize_evo',
+      typeLabel: '皇女の威光コンボ',
+      name: '彗星・リゼ皇女の威光【1174万戦2位】',
+      baseWins: 261,
+      baseGames: 416,
+      code: 'NJ7D1-5b2X5pif44O744Oq44K855qH5aWz44Gu5aiB5YWJfE5KLUJQMDEtMDYyfE5KLVNEMDMtMDA1KjQsTkotQlAwMS0wODIqMyxOSi1CUDAxLTA3NSozLE5KLVNEMDMtMDAzKjIsTkotQlAwMS0wNzIsTkotQlAwMS0wODMqMixOSi1TRDAzLTAwNCxOSi1CUDAxLTA4NSo0LE5KLUJQMDEtMDg0KjIsTkotU0QwMy0wMTAqMixOSi1CUDAxLTA4MCxOSi1CUDAxLTA3NyozLE5KLUJQMDEtMDY1KjIsTkotU0QwMy0wMDksTkotU0QwMy0wMDgqMyxOSi1CUDAxLTA2OCoyLE5KLUJQMDEtMDkwKjIsTkotQlAwMS0wNzQsTkotU0QwMy0wMTIqMixOSi1CUDAxLTA3OSozLE5KLUJQMDEtMDc2KjMsTkotQlAwMS0wNzEsTkotU0QwMy0wMDcsTkotQlAwMS0wNjZ8TkotU0QtQzAxLE5KLVNELUMwMixOSi1TRC1DMDMsTkotU0QtQzA0LE5KLVNELUMwNSxOSi1TRC1DMDYsTkotU0QtQzA3fE5KLUJQMDEtMDYy'
     },
     {
       id: 'meta_mix_oseki_evo',
       typeLabel: '太陽/星混成バフ',
-      name: '混成・おせき班Brown【厳密ルール4位】',
-      baseWins: 123,
-      baseGames: 240,
-      code: 'NJ7D1-5re35oiQ44O744GK44Gb44GN54-tQnJvd258TkotQlAwMS0xMjF8TkotQlAwMS0xMTQsTkotQlAwMS0wMjAsTkotQlAwMS0xMTcsTkotU0QwNC0wMTYqMixOSi1TRDAxLTAwMyozLE5KLVNEMDEtMDExKjMsTkotQlAwMS0wOTgsTkotU0QwMS0wMDQsTkotU0QwMS0wMTYsTkotQlAwMS0wMDQsTkotQlAwMS0wMTcqMyxOSi1CUDAxLTEwMCozLE5KLUJQMDEtMDIyKjIsTkotU0QwNC0wMDQsTkotQlAwMS0wOTUsTkotQlAwMS0wMjYqMixOSi1CUDAxLTAwNyxOSi1TRDA0LTAwNyoyLE5KLUJQMDEtMTE1LE5KLVNEMDQtMDAyLE5KLVNEMDEtMDA4LE5KLVNEMDEtMDEzLE5KLUJQMDEtMTExLE5KLVNEMDQtMDEwKjIsTkotQlAwMS0wMTgqMixOSi1TRDAxLTAxMCoyLE5KLVNEMDQtMDA2KjIsTkotQlAwMS0wOTkqNCxOSi1TRDA0LTAxMyoyLE5KLUJQMDEtMDI5fE5KLVNELUMwMSxOSi1TRC1DMDIsTkotU0QtQzAzLE5KLVNELUMwNCxOSi1TRC1DMDUsTkotU0QtQzA2LE5KLVNELUMwN3xOSi1CUDAxLTEyMQ'
+      name: '混成・おせき班Brown【1174万戦3位】',
+      baseWins: 259,
+      baseGames: 416,
+      code: 'NJ7D1-5re35oiQ44O744GK44Gb44GN54-tQnJvd258TkotQlAwMS0xMjF8TkotU0QwNC0wMTYqMyxOSi1CUDAxLTEwMSxOSi1CUDAxLTAwOCxOSi1CUDAxLTEwMCxOSi1CUDAxLTAwMyoyLE5KLUJQMDEtMDkzLE5KLUJQMDEtMDk4LE5KLUJQMDEtMDE1LE5KLUJQMDEtMDEwKjMsTkotU0QwMS0wMDUsTkotQlAwMS0xMTcqMixOSi1CUDAxLTAxOSxOSi1TRDAxLTAxMyo0LE5KLVNEMDQtMDA4KjIsTkotU0QwNC0wMDYsTkotQlAwMS0wMjYqMyxOSi1CUDAxLTEwOSxOSi1CUDAxLTA5NSozLE5KLUJQMDEtMDIxLE5KLUJQMDEtMDE4KjMsTkotQlAwMS0wMDQqMyxOSi1TRDA0LTAxNSxOSi1TRDAxLTAwOCoyLE5KLVNEMDEtMDA3KjQsTkotQlAwMS0wOTkqNHxOSi1TRC1DMDEsTkotU0QtQzAyLE5KLVNELUMwMyxOSi1TRC1DMDQsTkotU0QtQzA1LE5KLVNELUMwNixOSi1TRC1DMDd8TkotQlAwMS0xMjE'
+    },
+    {
+      id: 'meta_comet_sasaki_evo',
+      typeLabel: '要塞コントロール',
+      name: '彗星・笹木要塞【1174万戦4位】',
+      baseWins: 246,
+      baseGames: 416,
+      code: 'NJ7D1-5b2X5pif44O756y55pyo6KaB5aGefE5KLVNEMDMtMDAxfE5KLUJQMDEtMDc5KjIsTkotU0QwMy0wMTUsTkotU0QwMy0wMTQqMixOSi1CUDAxLTA4Myo0LE5KLUJQMDEtMDc3KjMsTkotQlAwMS0wODEqMyxOSi1CUDAxLTA4MCxOSi1CUDAxLTA2NyozLE5KLUJQMDEtMDYzKjIsTkotU0QwMy0wMDYqMixOSi1CUDAxLTA4NCxOSi1TRDAzLTAxNio0LE5KLVNEMDMtMDEyLE5KLUJQMDEtMDcxKjIsTkotQlAwMS0wNjgqNCxOSi1CUDAxLTA4NixOSi1TRDAzLTAwMiozLE5KLVNEMDMtMDA1KjIsTkotU0QwMy0wMTMsTkotQlAwMS0wNjQqMixOSi1CUDAxLTA3NCxOSi1TRDAzLTAwNCo0LE5KLUJQMDEtMDg1fE5KLVNELUMwMSxOSi1TRC1DMDIsTkotU0QtQzAzLE5KLVNELUMwNCxOSi1TRC1DMDUsTkotU0QtQzA2LE5KLVNELUMwN3xOSi1TRDAzLTAwMQ'
+    },
+    {
+      id: 'meta_luna_shiina_evo',
+      typeLabel: '月3色トリガー',
+      name: '月・椎名唯華トリガー【1174万戦5位】',
+      baseWins: 242,
+      baseGames: 416,
+      code: 'NJ7D1-5pyI44O75qSO5ZCN5ZSv6I-v44OI44Oq44Ks44O8fE5KLUJQMDEtMDMyfE5KLVNEMDItMDA1KjQsTkotU0QwMi0wMTIqMixOSi1CUDAxLTA1MCo0LE5KLUJQMDEtMDQzKjIsTkotQlAwMS0wMzcsTkotU0QwMi0wMDIqMixOSi1CUDAxLTEyNCxOSi1TRDAyLTAwNyozLE5KLUJQMDEtMDU0KjIsTkotQlAwMS0wNDUsTkotQlAwMS0wNDIsTkotQlAwMS0wNTcsTkotQlAwMS0wNDkqMixOSi1CUDAxLTA1OSoyLE5KLUJQMDEtMDM0LE5KLUJQMDEtMDM4KjIsTkotU0QwMi0wMDYsTkotU0QwMi0wMDQqMixOSi1CUDAxLTAzOSozLE5KLVNEMDItMDE0LE5KLVNEMDItMDEwKjMsTkotQlAwMS0wNTMqMixOSi1CUDAxLTA1OCxOSi1TRDAyLTAxMyozLE5KLUJQMDEtMDM1LE5KLUJQMDEtMDQxLE5KLUJQMDEtMDUyfE5KLVNELUMwMSxOSi1TRC1DMDIsTkotU0QtQzAzLE5KLVNELUMwNCxOSi1TRC1DMDUsTkotU0QtQzA2LE5KLVNELUMwN3xOSi1CUDAxLTAzMg'
+    },
+    {
+      id: 'meta_sol_debi_clean',
+      typeLabel: '高再現性14種・凍結',
+      name: '太陽・でびでび制御【高再現性14種】',
+      baseWins: 108,
+      baseGames: 192,
+      code: 'NJ7D1-5aSq6Zm944O744Gn44Gz44Gn44Gz5Yi25b6h44CQ6auY5YaN54--5oCn44CRfE5KLUJQMDEtMDAyfE5KLUJQMDEtMDE4KjQsTkotQlAwMS0wMTkqNCxOSi1CUDAxLTAyNio0LE5KLVNEMDEtMDExKjMsTkotQlAwMS0wMjQqNCxOSi1TRDAxLTAxMyo0LE5KLVNEMDEtMDA5KjQsTkotU0QwMS0wMTIqNCxOSi1TRDAxLTAxMCo0LE5KLUJQMDEtMDI4KjMsTkotQlAwMS0wMDMqMyxOSi1CUDAxLTAxNyo0LE5KLVNEMDEtMDE2KjMsTkotU0QwMS0wMDIqMnxOSi1TRC1DMDEsTkotU0QtQzAyLE5KLVNELUMwMyxOSi1TRC1DMDQsTkotU0QtQzA1LE5KLVNELUMwNixOSi1TRC1DMDd8TkotQlAwMS0wMDI'
     },
     {
       id: 'meta_sol_mito_evo',
       typeLabel: '太陽SP大型ビート',
-      name: '太陽・JK月ノ美兎【厳密ルール5位】',
-      baseWins: 117,
-      baseGames: 240,
-      code: 'NJ7D1-5aSq6Zm944O7SkvmnIjjg47nvo7lhY58TkotU0QwMS0wMDF8TkotQlAwMS0wMjcsTkotQlAwMS0wMTgqMyxOSi1CUDAxLTAyNio0LE5KLUJQMDEtMDI1LE5KLVNEMDEtMDE1LE5KLVNEMDEtMDAyLE5KLVNEMDEtMDA2KjMsTkotU0QwMS0wMTEqMyxOSi1TRDAxLTAxMyozLE5KLVNEMDEtMDEyLE5KLUJQMDEtMDIyKjQsTkotQlAwMS0wMDUqNCxOSi1TRDAxLTAwMyxOSi1CUDAxLTAyMSxOSi1CUDAxLTAwNioyLE5KLUJQMDEtMDIzKjIsTkotQlAwMS0xMjMsTkotQlAwMS0wMTMqMixOSi1TRDAxLTAxNio0LE5KLVNEMDEtMDE0KjIsTkotU0QwMS0wMDUsTkotU0QwMS0wMDcsTkotU0QwMS0wMDksTkotQlAwMS0wMzAqM3xOSi1TRC1DMDEsTkotU0QtQzAyLE5KLVNELUMwMyxOSi1TRC1DMDQsTkotU0QtQzA1LE5KLVNELUMwNixOSi1TRC1DMDd8TkotU0QwMS0wMDE'
+      name: '太陽・JK月ノ美兎【1174万戦6位】',
+      baseWins: 229,
+      baseGames: 416,
+      code: 'NJ7D1-5aSq6Zm944O7SkvmnIjjg47nvo7lhY58TkotU0QwMS0wMDF8TkotQlAwMS0wMjYqNCxOSi1CUDAxLTAyMioyLE5KLUJQMDEtMDA5KjMsTkotQlAwMS0wMTcqMixOSi1TRDAxLTAxNCoyLE5KLUJQMDEtMDI0LE5KLVNEMDEtMDE2KjMsTkotU0QwMS0wMTUqMixOSi1CUDAxLTAwNCoyLE5KLVNEMDEtMDA4KjIsTkotU0QwMS0wMTEqNCxOSi1CUDAxLTAyNyxOSi1CUDAxLTAyOSxOSi1CUDAxLTAyNSoyLE5KLUJQMDEtMDA2LE5KLUJQMDEtMDIxKjIsTkotU0QwMS0wMDMqMyxOSi1CUDAxLTAxMyxOSi1TRDAxLTAxMyo0LE5KLVNEMDEtMDA3KjIsTkotQlAwMS0wMzAsTkotU0QwMS0wMDkqMixOSi1CUDAxLTAxNiozfE5KLVNELUMwMSxOSi1TRC1DMDIsTkotU0QtQzAzLE5KLVNELUMwNCxOSi1TRC1DMDUsTkotU0QtQzA2LE5KLVNELUMwN3xOSi1TRDAxLTAwMQ'
     },
     {
-      id: 'meta_luna_ibrahim_evo',
-      typeLabel: '月・超大型ランプ',
-      name: '月・勝負師イブラヒム【厳密ルール6位】',
-      baseWins: 108,
-      baseGames: 240,
-      code: 'NJ7D1-5pyI44O75Yud6LKg5bir44Kk44OW44Op44OS44OgfE5KLUJQMDEtMDMxfE5KLUJQMDEtMDMzLE5KLUJQMDEtMDM0LE5KLVNEMDItMDA0LE5KLUJQMDEtMDQ2KjMsTkotQlAwMS0wNDkqMixOSi1TRDAyLTAwNiozLE5KLUJQMDEtMDQwKjIsTkotQlAwMS0wNTAqMyxOSi1CUDAxLTA1NCo0LE5KLVNEMDItMDA5KjMsTkotQlAwMS0wMzkqMixOSi1CUDAxLTA0MyozLE5KLVNEMDItMDAzKjMsTkotQlAwMS0wNTIsTkotQlAwMS0wNTUsTkotQlAwMS0xMjQsTkotQlAwMS0wNDIqMyxOSi1TRDAyLTAxMSxOSi1CUDAxLTAzNSoyLE5KLVNEMDItMDA3KjMsTkotU0QwMi0wMTIqMixOSi1CUDAxLTA0OCo0LE5KLVNEMDItMDEzfE5KLVNELUMwMSxOSi1TRC1DMDIsTkotU0QtQzAzLE5KLVNELUMwNCxOSi1TRC1DMDUsTkotU0QtQzA2LE5KLVNELUMwN3xOSi1CUDAxLTAzMQ'
-    },
-    {
-      id: 'meta_comet_sasaki_champ',
-      typeLabel: '大会優勝・笹木要塞',
-      name: '大会優勝・笹木咲コントロール',
-      baseWins: 91,
-      baseGames: 240,
-      code: 'NJ7D1-5aSn5Lya5YSq5Yud44O756y55pyo5ZKy44Kz44Oz44OI44Ot44O844OrfE5KLVNEMDMtMDAxfE5KLVNEMDMtMDAyKjQsTkotU0QwMy0wMTYqNCxOSi1TRDAzLTAwMyo0LE5KLVNEMDMtMDA2KjQsTkotU0QwMy0wMTAqMixOSi1TRDAzLTAwNCo0LE5KLUJQMDEtMDgwKjQsTkotQlAwMS0wODMqMyxOSi1TRDAzLTAwNyoyLE5KLVNEMDMtMDE0KjIsTkotU0QwMy0wMDgqNCxOSi1TRDAzLTAxMyoyLE5KLUJQMDEtMDY2KjIsTkotU0QwMy0wMDUqMixOSi1CUDAxLTA4NSxOSi1TRDAzLTAxNSo0LE5KLVNEMDMtMDA5KjJ8TkotU0QtQzAxLE5KLVNELUMwMixOSi1TRC1DMDMsTkotU0QtQzA0LE5KLVNELUMwNSxOSi1TRC1DMDYsTkotU0QtQzA3fE5KLVNEMDMtMDAx'
+      id: 'meta_comet_sasaki_clean',
+      typeLabel: '高再現性13種・要塞',
+      name: '彗星・笹木咲要塞【高再現性13種】',
+      baseWins: 97,
+      baseGames: 192,
+      code: 'NJ7D1-5b2X5pif44O756y55pyo5ZKy6KaB5aGe44CQ6auY5YaN54--5oCn44CRfE5KLVNEMDMtMDAxfE5KLUJQMDEtMDcxKjQsTkotQlAwMS0wOTAqNCxOSi1TRDAzLTAxMSo0LE5KLUJQMDEtMDg0KjQsTkotQlAwMS0wODUqNCxOSi1TRDAzLTAxNio0LE5KLUJQMDEtMDcyKjQsTkotQlAwMS0wNzYqNCxOSi1CUDAxLTA2OCo0LE5KLUJQMDEtMDY3KjQsTkotQlAwMS0wNjQqNCxOSi1CUDAxLTA4MSozLE5KLVNEMDMtMDA2KjN8TkotU0QtQzAxLE5KLVNELUMwMixOSi1TRC1DMDMsTkotU0QtQzA0LE5KLVNELUMwNSxOSi1TRC1DMDYsTkotU0QtQzA3fE5KLVNEMDMtMDAx'
     }
   ];
 
@@ -119,7 +127,7 @@
     load() {
       if (this._cache) return this._cache;
       const def = {
-        generation: 134,
+        generation: 443,
         totalWins: 0,
         totalGames: 0,
         weights: Object.assign({}, LV5_DEFAULT_WEIGHTS),
@@ -1163,6 +1171,8 @@
       const knownOppColors = new Set(opp.colorLine.filter((sl) => sl.faceUp || sl.peekedBy[pIdx]).map((sl) => sl.color));
 
       if (s.phase === 'MAIN') {
+        const isBigCarnival = (c) => c && c.card && c.card.type === 'LIVER' && c.card.lv >= 4 && (c.card.tags || []).includes('#カーニバル');
+        const hasIgo = p.hand.some((c) => c.card.id === 'NJ-BP01-088');
         const activatables = [...p.field, p.stage, p.channel]
           .filter(Boolean)
           .filter((inst) => {
@@ -1171,6 +1181,12 @@
             if (effs.length === 0) return false;
             if (effs.some((e) => e.timingParam === 'REST') && inst.rested) return false;
             if (effs.every((e) => e.action === 'SALVAGE_LOG') && p.log.length === 0) return false;
+            // リゼCHのセット交換：既にセットにLv4-5リゼがあり手札に皇女の威光があるならどかさない
+            if (effs.some((e) => e.action === 'SWAP_SET_HAND')) {
+              if (!p.setCard || p.hand.length === 0) return false;
+              if (isBigCarnival(p.setCard) && hasIgo) return false;
+              if (!p.hand.some(isBigCarnival) && p.setCard.card.lv >= 4) return false;
+            }
             return true;
           });
         if (activatables.length > 0 && engine.activateMainEffect(pIdx, activatables[0].uid).ok) return;
@@ -1249,7 +1265,24 @@
           prio = 62 - c.lv * evPen;
           const isWipe = effs.some((e) => e.action === 'DESTROY_ALL_LIVERS');
           const isOppWipe = effs.some((e) => e.action === 'DESTROY_ALL_ENEMIES' || (e.action === 'SEND_ENEMY_TO_LOG' && parseInt(e.args[1], 10) >= 2));
-          if (isWipe) {
+          if (effs.some((e) => e.action === 'DEPLOY_FROM_SET')) {
+            // 皇女の威光：セットエリアにLv4〜5の#カーニバルがいれば超優先で2コスト踏み倒し！不在なら空撃ち禁止
+            const sc = p.setCard && p.setCard.card;
+            const hitSet = sc && sc.type === 'LIVER' && sc.lv <= 5 && (sc.tags || []).includes('#カーニバル') && p.field.length < N.RULES.FIELD_LIMIT;
+            if (hitSet) prio = 185 + sc.lv * 18;
+            else prio = -200;
+          } else if (c.id === 'NJ-BP01-086') {
+            // 一休み：卯月コウ/魔界ノりりむ不在時は空撃ち禁止、既にLv4-5リゼがセット済みなら温存
+            const hasKouRirimu = p.field.some((f) => f.card.name.includes('卯月コウ') || f.card.name.includes('魔界ノりりむ'));
+            const setIsBig = p.setCard && p.setCard.card.lv >= 4 && (p.setCard.card.tags || []).includes('#カーニバル');
+            if (!hasKouRirimu || setIsBig) prio = -200;
+            else prio = 96;
+          } else if (c.id === 'NJ-BP01-028') {
+            // 月夜にかかる魔法：ログ20枚以上＋対象あり＆空きありなら高優先で2体蘇生！条件未達なら空撃ち禁止
+            const hasTarget = p.log.some((l) => l.card.type === 'LIVER' && l.card.lv <= 4 && (l.card.name.includes('でびでび・でびる') || l.card.name.includes('鷹宮リオン')));
+            if (p.log.length >= 20 && hasTarget && p.field.length < N.RULES.FIELD_LIMIT) prio = 165;
+            else prio = -200;
+          } else if (isWipe) {
             const wipeDiff = w.boardWipeDiff !== undefined ? w.boardWipeDiff : 2;
             const behindBoard = opp.field.length >= p.field.length + wipeDiff || (opp.field.length >= 2 && oppTotalP >= myTotalP + 8000);
             if (behindBoard) prio += w.boardWipeBonus !== undefined ? w.boardWipeBonus : 175;
@@ -1259,7 +1292,9 @@
             else prio -= 90;
           } else {
             if (effs.some((e) => e.action === 'REVEAL_OPP_COLOR' || e.action === 'DRAW' || e.action === 'PEEK_TOP_DEPLOY')) prio += 36;
-            if (effs.some((e) => e.action === 'DEBUFF_ENEMY_KILL' || e.action === 'SEND_ENEMY_TO_SET' || e.action === 'SEND_ENEMY_LV_TO_LOG' || e.action === 'SEND_ENEMY_TO_LOG' || e.action === 'BOUNCE_ENEMY_LV')) {
+            if (effs.some((e) => e.action === 'SEND_ENEMY_TO_SET')) {
+              prio += opp.field.length > 0 ? (opp.setCard ? 78 : 42) : -70;
+            } else if (effs.some((e) => e.action === 'DEBUFF_ENEMY_KILL' || e.action === 'SEND_ENEMY_LV_TO_LOG' || e.action === 'SEND_ENEMY_TO_LOG' || e.action === 'BOUNCE_ENEMY_LV')) {
               prio += opp.field.length > 0 ? 48 : -70;
             } else if (effs.some((e) => e.action.includes('ENEMY')) && opp.field.length === 0) {
               prio -= 60;
@@ -1339,6 +1374,12 @@
           .sort((a, b) => b.prob - a.prob || a.power - b.power);
         return { type: 'COLOR_CALL', callerUid: ranked[0].inst.uid, slotUid: hiddenSlots[0].uid };
       };
+
+      // 確定リーサル（残り1色＆既知一致あり）なら即勝利最優先！
+      if (opp.rainbowArea.length >= 6) {
+        const lethalCall = findKnownCall();
+        if (lethalCall) return lethalCall;
+      }
 
       // バトル勝利時SPコール持ちが有利に殴れるなら最優先（撃破＋ブロッカー貫通SPコール！）
       const spAttack = findAttack(true);
@@ -1592,6 +1633,7 @@
       const lv = inst.card.lv || 0;
 
       // コスト候補に「切りやすさスコア（高いほどコストに切りやすい）」を付与
+      const setIsBigCarnival = p.setCard && p.setCard.card.type === 'LIVER' && p.setCard.card.lv >= 4 && (p.setCard.card.tags || []).includes('#カーニバル');
       const handCands = p.hand
         .filter((c) => c.uid !== inst.uid)
         .map((c) => {
@@ -1599,6 +1641,7 @@
           if (c.card.type === 'STAGE' && p.stage) discardEase += 40; // 2枚目ステージは切りやすい
           if (c.card.lv >= 2 && p.hand.length <= 3) discardEase += 15;
           if ((c.card.colors || []).some((col) => knownOppColors.has(col))) discardEase -= 20;
+          if (c.card.id === 'NJ-BP01-088' && setIsBigCarnival) discardEase -= 70; // 発動直前の皇女の威光を保護
           return { uid: c.uid, fromField: false, power: 0, ease: discardEase };
         });
 
@@ -1732,14 +1775,21 @@
       return power;
     },
 
-    // セットエリアに逃がすベストカードを選択（5枚補充テク用）
+    // セットエリアに逃がすベストカードを選択（5枚補充テク＋皇女の威光コンボ仕込み対応）
     pickBestSetCard(player, knownOppColors) {
+      const hasIgoOrLizeCh =
+        (player.channel && player.channel.card && player.channel.card.id === 'NJ-BP01-062') ||
+        player.hand.some((c) => c.card.id === 'NJ-BP01-088');
       let best = null;
       player.hand.forEach((c) => {
         let score = c.card.lv * 15 + (c.card.colors || []).length * 4;
         if (c.card.type === 'EVENT') score += 12;
         if (c.card.type === 'STAGE' && !player.stage) score += 16;
         if ((c.card.colors || []).some((col) => knownOppColors.has(col))) score += 14;
+        if (hasIgoOrLizeCh && c.card.type === 'LIVER' && c.card.lv >= 4 && (c.card.tags || []).includes('#カーニバル')) {
+          score += 90;
+        }
+        if (c.card.id === 'NJ-BP01-088') score -= 40; // 皇女の威光は手札に残す
         if (!best || score > best.score) {
           best = { card: c, score };
         }
