@@ -2760,7 +2760,7 @@
       if (!target) return;
       const code = N.encodeDeckCode(target);
       const copied = await copyTextSafe(code);
-      toast(copied ? 'デッキコードをコピーしました！' : `コード: ${code}`, 'success');
+      toast(copied ? `圧縮デッキコード（${code.length}文字）をコピーしました！` : `コード: ${code}`, 'success');
     });
 
     document.getElementById('btn-deck-url-copy').addEventListener('click', async () => {
@@ -2811,7 +2811,7 @@
     return true;
   }
 
-  // URLハッシュ（#deck=NJ7D1-...）からの自動デッキ読込
+  // URLハッシュ（#deck=NJ2-... / NJ7D1-...）からの自動デッキ読込
   function checkDeckHashOnLoad() {
     const hash = window.location.hash || '';
     if (!hash.includes('deck=')) return;

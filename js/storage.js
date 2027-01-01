@@ -578,45 +578,309 @@
     }
   };
 
-  // ===== デッキコード（NJ7D1-...）エンコード／デコード =====
-  const DECK_CODE_PREFIX = 'NJ7D1-';
+  // ===== デッキコード（NJ2- バイナリ圧縮 ／ 旧 NJ7D1- 完全後方互換） =====
+  const DECK_CODE_V1_PREFIX = 'NJ7D1-';
+  const DECK_CODE_V2_PREFIX = 'NJ2-';
+  const DEFAULT_SD_COLORS = [
+    'NJ-SD-C01', 'NJ-SD-C02', 'NJ-SD-C03', 'NJ-SD-C04', 'NJ-SD-C05', 'NJ-SD-C06', 'NJ-SD-C07'
+  ];
+  const NJ2_KINDS = ['BP', 'SD', 'PR', 'SP', 'EX', 'TD', 'CP'];
 
-  function utf8ToBase64Url(str) {
-    const bytes = new TextEncoder().encode(str);
+  function bytesToBase64Url(bytes) {
     let bin = '';
     for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
     return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
 
-  function base64UrlToUtf8(b64url) {
+  function base64UrlToBytes(b64url) {
     const padLen = (4 - (b64url.length % 4)) % 4;
     const b64 = b64url.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat(padLen);
     const bin = atob(b64);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return new TextDecoder().decode(bytes);
+    return bytes;
   }
 
-  // デッキオブジェクトを短いデッキコード文字列へ変換（画像・テキスト等は含まない安全形式）
-  N.encodeDeckCode = function (deck) {
+  function utf8ToBase64Url(str) {
+    return bytesToBase64Url(new TextEncoder().encode(str));
+  }
+
+  function base64UrlToUtf8(b64url) {
+    return new TextDecoder().decode(base64UrlToBytes(b64url));
+  }
+
+  function writeVarint(out, value) {
+    let n = value >>> 0;
+    while (n >= 0x80) {
+      out.push((n & 0x7f) | 0x80);
+      n >>>= 7;
+    }
+    out.push(n);
+  }
+
+  function readVarint(bytes, state) {
+    let result = 0;
+    let shift = 0;
+    while (state.pos < bytes.length) {
+      const b = bytes[state.pos++];
+      result |= (b & 0x7f) << shift;
+      if ((b & 0x80) === 0) return result >>> 0;
+      shift += 7;
+      if (shift > 28) throw new Error('varint overflow');
+    }
+    throw new Error('unexpected EOF');
+  }
+
+  function writeUtf8(out, str) {
+    const encoded = new TextEncoder().encode(str);
+    writeVarint(out, encoded.length);
+    for (let i = 0; i < encoded.length; i++) out.push(encoded[i]);
+  }
+
+  function readUtf8(bytes, state) {
+    const len = readVarint(bytes, state);
+    if (state.pos + len > bytes.length) throw new Error('unexpected EOF');
+    const slice = bytes.subarray(state.pos, state.pos + len);
+    state.pos += len;
+    return new TextDecoder().decode(slice);
+  }
+
+  // 公式標準番号（例: NJ-BP01-115 / NJ-SD04-002）を構造化（非標準IDは null）
+  function parseStandardCardId(id) {
+    const m = String(id || '').match(/^NJ-([A-Z]{2})(\d{2})-(\d{3})$/);
+    if (!m) return null;
+    return { kind: m[1], setNum: parseInt(m[2], 10), cardNum: parseInt(m[3], 10) };
+  }
+
+  function formatStandardCardId(kind, setNum, cardNum) {
+    return `NJ-${kind}${String(setNum).padStart(2, '0')}-${String(cardNum).padStart(3, '0')}`;
+  }
+
+  // セット識別子（通常は1バイト、32弾以上や未知種別は拡張形式）
+  function writeSetHeader(out, kind, setNum) {
+    const kindIdx = NJ2_KINDS.indexOf(kind);
+    if (kindIdx >= 0 && setNum >= 0 && setNum <= 31) {
+      out.push((kindIdx << 5) | setNum);
+    } else {
+      // 拡張ヘッダ（上位3bit=7）＋ASCII2文字＋弾数Varint
+      out.push(0xe0);
+      out.push(kind.charCodeAt(0) & 0x7f);
+      out.push(kind.charCodeAt(1) & 0x7f);
+      writeVarint(out, setNum);
+    }
+  }
+
+  function readSetHeader(bytes, state) {
+    if (state.pos >= bytes.length) throw new Error('unexpected EOF');
+    const hdr = bytes[state.pos++];
+    const kindIdx = (hdr >>> 5) & 0x07;
+    if (kindIdx < 7) {
+      return { kind: NJ2_KINDS[kindIdx], setNum: hdr & 0x1f };
+    }
+    if (state.pos + 2 > bytes.length) throw new Error('unexpected EOF');
+    const kind = String.fromCharCode(bytes[state.pos++], bytes[state.pos++]);
+    const setNum = readVarint(bytes, state);
+    return { kind, setNum };
+  }
+
+  // 単一カードID（チャンネル・サムネ用）：標準IDは2〜3バイト、非標準は文字列フォールバック
+  function writeSingleCardId(out, id) {
+    const p = parseStandardCardId(id);
+    if (p) {
+      out.push(0); // 0 = 標準ID
+      writeSetHeader(out, p.kind, p.setNum);
+      writeVarint(out, p.cardNum);
+    } else {
+      out.push(1); // 1 = 文字列フォールバック
+      writeUtf8(out, String(id || ''));
+    }
+  }
+
+  function readSingleCardId(bytes, state) {
+    if (state.pos >= bytes.length) throw new Error('unexpected EOF');
+    const mode = bytes[state.pos++];
+    if (mode === 0) {
+      const { kind, setNum } = readSetHeader(bytes, state);
+      const cardNum = readVarint(bytes, state);
+      return formatStandardCardId(kind, setNum, cardNum);
+    }
+    return readUtf8(bytes, state);
+  }
+
+  // 破損検出用チェックサム（1バイト）
+  function computeChecksum8(bytes, len) {
+    let crc = 0x5a;
+    for (let i = 0; i < len; i++) {
+      crc = ((crc << 1) | (crc >>> 7)) & 0xff;
+      crc = (crc ^ bytes[i]) & 0xff;
+    }
+    return crc;
+  }
+
+  // デッキオブジェクトを短いバイナリ圧縮デッキコード（NJ2-...）へ変換
+  N.encodeDeckCode = function (deck, options) {
     if (!deck) return '';
+    const opts = options || {};
+    const includeName = opts.includeName !== false;
+
     const counts = new Map();
     (deck.cards || []).forEach((cid) => {
       const id = String(cid || '').trim();
       if (id) counts.set(id, (counts.get(id) || 0) + 1);
     });
-    const cardPart = Array.from(counts.entries())
-      .map(([id, cnt]) => (cnt > 1 ? `${id}*${cnt}` : id))
-      .join(',');
-    const nameSafe = String(deck.name || '共有デッキ').replace(/\|/g, ' ').trim();
+
+    const stdGroups = new Map();
+    const fallbackEntries = [];
+    counts.forEach((cnt, id) => {
+      const p = parseStandardCardId(id);
+      if (p && cnt >= 1 && cnt <= 4) {
+        const gKey = `${p.kind}:${p.setNum}`;
+        if (!stdGroups.has(gKey)) stdGroups.set(gKey, { kind: p.kind, setNum: p.setNum, items: [] });
+        stdGroups.get(gKey).items.push({ num: p.cardNum, cnt });
+      } else {
+        fallbackEntries.push({ id, cnt });
+      }
+    });
+
+    const nameSafe = String(deck.name || '').trim();
+    const hasName = includeName && nameSafe.length > 0 && nameSafe !== '共有デッキ';
     const ch = String(deck.channelId || '').trim();
-    const cols = (deck.colorIds || []).join(',');
+    const hasChannel = ch.length > 0;
     const thumb = String(deck.thumbnailId || '').trim();
-    const raw = thumb ? `${nameSafe}|${ch}|${cardPart}|${cols}|${thumb}` : `${nameSafe}|${ch}|${cardPart}|${cols}`;
-    return DECK_CODE_PREFIX + utf8ToBase64Url(raw);
+    const hasCustomThumb = thumb.length > 0 && thumb !== ch;
+    const cols = Array.isArray(deck.colorIds) ? deck.colorIds.map((s) => String(s || '').trim()).filter(Boolean) : [];
+    const isDefaultColors =
+      cols.length === 0 ||
+      (cols.length === DEFAULT_SD_COLORS.length && cols.every((c, i) => c === DEFAULT_SD_COLORS[i]));
+    const hasCustomColors = !isDefaultColors;
+    const hasFallback = fallbackEntries.length > 0;
+
+    const flags =
+      (hasName ? 1 : 0) |
+      (hasCustomColors ? 2 : 0) |
+      (hasCustomThumb ? 4 : 0) |
+      (hasFallback ? 8 : 0) |
+      (hasChannel ? 16 : 0);
+
+    const out = [flags];
+    if (hasChannel) writeSingleCardId(out, ch);
+    if (hasCustomThumb) writeSingleCardId(out, thumb);
+
+    // 標準カード：セット別グループ化 → 昇順ソート → 差分(delta-1)＋枚数2bitをVarintパック
+    const sortedGroups = Array.from(stdGroups.values()).sort((a, b) =>
+      a.kind === b.kind ? a.setNum - b.setNum : a.kind.localeCompare(b.kind)
+    );
+    writeVarint(out, sortedGroups.length);
+    sortedGroups.forEach((g) => {
+      g.items.sort((a, b) => a.num - b.num);
+      writeSetHeader(out, g.kind, g.setNum);
+      writeVarint(out, g.items.length);
+      let prev = 0;
+      g.items.forEach((item) => {
+        const delta = item.num - prev;
+        prev = item.num;
+        const packed = ((delta - 1) << 2) | ((item.cnt - 1) & 0x03);
+        writeVarint(out, packed);
+      });
+    });
+
+    // 非標準ID・5枚以上等のフォールバック枠
+    if (hasFallback) {
+      writeVarint(out, fallbackEntries.length);
+      fallbackEntries.forEach((e) => {
+        writeUtf8(out, e.id);
+        writeVarint(out, e.cnt);
+      });
+    }
+
+    // カスタムカラー（デフォルト7色以外の場合のみ）
+    if (hasCustomColors) {
+      writeVarint(out, cols.length);
+      cols.forEach((c) => writeUtf8(out, c));
+    }
+
+    // デッキ名（オプション）
+    if (hasName) {
+      writeUtf8(out, nameSafe);
+    }
+
+    out.push(computeChecksum8(out, out.length));
+    return DECK_CODE_V2_PREFIX + bytesToBase64Url(new Uint8Array(out));
   };
 
-  // デッキコード（または #deck=... を含む共有URL）をデッキオブジェクトへ復元
+  function decodeDeckCodeV2(body) {
+    const bytes = base64UrlToBytes(body);
+    if (bytes.length < 3) {
+      return { ok: false, error: 'デッキコードのデータが短すぎます。' };
+    }
+    const expectedCrc = bytes[bytes.length - 1];
+    const actualCrc = computeChecksum8(bytes, bytes.length - 1);
+    if (expectedCrc !== actualCrc) {
+      return { ok: false, error: 'デッキコードが途中で切れているか、破損しています。' };
+    }
+
+    const payload = bytes.subarray(0, bytes.length - 1);
+    const state = { pos: 0 };
+    const flags = payload[state.pos++];
+    const hasName = (flags & 1) !== 0;
+    const hasCustomColors = (flags & 2) !== 0;
+    const hasCustomThumb = (flags & 4) !== 0;
+    const hasFallback = (flags & 8) !== 0;
+    const hasChannel = (flags & 16) !== 0;
+
+    const channelId = hasChannel ? readSingleCardId(payload, state) : '';
+    const thumbnailId = hasCustomThumb ? readSingleCardId(payload, state) : channelId;
+
+    const cards = [];
+    const groupCount = readVarint(payload, state);
+    for (let g = 0; g < groupCount; g++) {
+      const { kind, setNum } = readSetHeader(payload, state);
+      const itemCount = readVarint(payload, state);
+      let prev = 0;
+      for (let i = 0; i < itemCount; i++) {
+        const packed = readVarint(payload, state);
+        const cnt = (packed & 0x03) + 1;
+        const delta = (packed >>> 2) + 1;
+        prev += delta;
+        const id = formatStandardCardId(kind, setNum, prev);
+        for (let k = 0; k < cnt; k++) cards.push(id);
+      }
+    }
+
+    if (hasFallback) {
+      const fbCount = readVarint(payload, state);
+      for (let i = 0; i < fbCount; i++) {
+        const id = readUtf8(payload, state);
+        const cnt = Math.min(20, Math.max(1, readVarint(payload, state)));
+        for (let k = 0; k < cnt; k++) cards.push(id);
+      }
+    }
+
+    let colorIds;
+    if (hasCustomColors) {
+      const colCount = readVarint(payload, state);
+      colorIds = [];
+      for (let i = 0; i < colCount; i++) colorIds.push(readUtf8(payload, state));
+    } else {
+      colorIds = DEFAULT_SD_COLORS.slice();
+    }
+
+    const name = hasName ? readUtf8(payload, state) : '共有デッキ';
+
+    return {
+      ok: true,
+      deck: {
+        id: `deck-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        name: name || '共有デッキ',
+        channelId,
+        thumbnailId,
+        colorIds,
+        cards
+      }
+    };
+  }
+
+  // デッキコード（NJ2-... / 旧 NJ7D1-... / #deck=... 共有URL）をデッキオブジェクトへ復元
   N.decodeDeckCode = function (input) {
     let text = String(input || '').trim();
     if (!text) return { ok: false, error: 'デッキコードを入力してください。' };
@@ -626,12 +890,24 @@
     if (hashMatch) {
       text = decodeURIComponent(hashMatch[1]);
     }
-    if (!text.startsWith(DECK_CODE_PREFIX)) {
-      return { ok: false, error: 'デッキコードの形式が正しくありません（NJ7D1- で始まるコードを入力してください）。' };
+
+    // 新形式（NJ2- バイナリ圧縮）
+    if (text.startsWith(DECK_CODE_V2_PREFIX)) {
+      try {
+        const body = text.slice(DECK_CODE_V2_PREFIX.length).replace(/\s+/g, '');
+        return decodeDeckCodeV2(body);
+      } catch (e) {
+        return { ok: false, error: 'デッキコードの復元に失敗しました。途中で切れていないか確認してください。' };
+      }
+    }
+
+    // 旧形式（NJ7D1- テキストBase64）後方互換
+    if (!text.startsWith(DECK_CODE_V1_PREFIX)) {
+      return { ok: false, error: 'デッキコードの形式が正しくありません（NJ2- または NJ7D1- で始まるコードを入力してください）。' };
     }
 
     try {
-      const body = text.slice(DECK_CODE_PREFIX.length).replace(/\s+/g, '');
+      const body = text.slice(DECK_CODE_V1_PREFIX.length).replace(/\s+/g, '');
       const raw = base64UrlToUtf8(body);
       const parts = raw.split('|');
       if (parts.length < 3) {
